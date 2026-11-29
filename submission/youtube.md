@@ -17,7 +17,7 @@ Tracebound is a Forge app for Jira for teams that keep requirements, risks and v
 
 Entry for Atlassian Codegeist 2026. Fictional sample data; not clinical guidance.
 
-Code: https://github.com/slizer138/tracebound
+Code: https://github.com/DataToolsForAll/tracebound
 ```
 
 Settings: Audience "No, it's not made for kids". Visibility **Public** (the contest requires a publicly visible video).

@@ -8,9 +8,9 @@ Tracebound app id (UUID, used in the MCP endpoint): `73791daf-0148-415e-9e39-e59
 `docs/judge-guide.md` section 7, `docs/mcp.md` and `skills/tracebound/SKILL.md`.
 Links for the Devpost form:
 - Video (public YouTube, 2:57): https://youtu.be/s9O59D-licI
-- Code repository (public): https://github.com/slizer138/tracebound
+- Code repository (public): https://github.com/DataToolsForAll/tracebound
 - Install link (Forge share link, production): the URL in `submission/install-link.txt`. It was generated once, so never regenerate it.
-- Privacy policy: https://github.com/slizer138/tracebound/blob/main/PRIVACY.md
+- Privacy policy: https://github.com/DataToolsForAll/tracebound/blob/main/PRIVACY.md
 
 ---
 

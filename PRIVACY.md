@@ -60,5 +60,5 @@ no feature to delete or anonymise individual audit records or baselines.
 Tracebound is provided by Data Tools for All.
 
 Questions or requests: email datatoolsforall@gmail.com, or open an issue at
-https://github.com/slizer138/tracebound/issues. Please send anything personal or confidential by
+https://github.com/DataToolsForAll/tracebound/issues. Please send anything personal or confidential by
 email rather than in a public issue.

@@ -65,4 +65,4 @@ app.
 ## 9. Contact
 
 Data Tools for All: datatoolsforall@gmail.com, or open an issue at
-https://github.com/slizer138/tracebound/issues.
+https://github.com/DataToolsForAll/tracebound/issues.

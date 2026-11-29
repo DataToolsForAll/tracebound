@@ -11,7 +11,7 @@ Tracebound is a free app for Jira Cloud from Data Tools for All.
 
 ## How to reach us
 
-- **GitHub issues** (preferred): https://github.com/slizer138/tracebound/issues
+- **GitHub issues** (preferred): https://github.com/DataToolsForAll/tracebound/issues
   Please do not post customer data, issue text or your site address in a public issue.
 - **Email:** datatoolsforall@gmail.com
   Use email for anything you do not want to post publicly, including security reports.
