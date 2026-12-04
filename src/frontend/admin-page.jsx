@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Stack, Inline, Heading, Text, Textfield, Label, LoadingButton, Lozenge, SectionMessage,
-  SectionMessageAction, DynamicTable, Link, Code, Box, useProductContext,
+  SectionMessageAction, DynamicTable, Link, Code, Box, ModalTransition, useProductContext,
 } from '@forge/react';
 import { call } from './api.js';
 import { HEALTH, stateOf } from './lib/states.js';
@@ -14,6 +14,7 @@ import { cleanProjectKey, issuePath, formatDateTime } from './lib/format.js';
 import { useSeedRun } from './components/useSeedRun.js';
 import { SeedPanel } from './components/SeedPanel.jsx';
 import { ErrorBanner } from './components/ErrorBanner.jsx';
+import { RemoveSampleModal } from './components/RemoveSampleModal.jsx';
 import { Loading, SAMPLE_NOTICE } from './components/EmptyStates.jsx';
 
 const GET_STARTED_KEY = 'tb-get-started';
@@ -45,6 +46,8 @@ const App = () => {
   const [projectsError, setProjectsError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [actionError, setActionError] = useState(null);
+  // True while RemoveSampleModal asks for confirmation before the removal starts.
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const seed = useSeedRun(
     (run) => call('admin.seedStatus', { projectKey: run.projectKey, runId: run.runId }),
@@ -118,7 +121,12 @@ const App = () => {
     else setActionError(r.error);
   };
 
-  const summary = health ? healthSummary(health.checks) : null;
+  const confirmRemoveSeed = async () => {
+    setConfirmRemove(false);
+    await removeSeed();
+  };
+
+  const summary =health ? healthSummary(health.checks) : null;
   const run = seed.run;
   const banner = seedBanner(run);
   const removeFailed = run?.status === 'failed' && run.error?.phase === 'remove';
@@ -138,7 +146,9 @@ const App = () => {
   return (
     <Stack space="space.300">
       <Stack space="space.100">
-        <Heading size="large" as="h1">{isGetStarted ? 'Get started with Tracebound' : 'Tracebound setup'}</Heading>
+        {/* Jira already shows the module title ("Tracebound setup") above the admin page, so the
+            setup page has no heading of its own here. */}
+        {isGetStarted ? <Heading size="large" as="h1">Get started with Tracebound</Heading> : null}
         <Text>Tracebound marks a verification test SUSPECT when the requirement or risk control it verifies changed after the test last passed. It supports evidence for design-control traceability (IEC 62304, ISO 14971, ISO 26262 style). It makes no calls outside your Jira site and uses no AI model; Rovo is optional.</Text>
       </Stack>
       {isGetStarted ? <GetStarted /> : null}
@@ -198,8 +208,11 @@ const App = () => {
           <Inline space="space.100">
             {canSeed ? <LoadingButton appearance="primary" isLoading={busy === 'seed'} onClick={startSeed}>Load sample data</LoadingButton> : null}
             {run && (run.status === 'done' || removeFailed)
-              ? <LoadingButton isLoading={busy === 'remove'} onClick={removeSeed}>Remove sample data</LoadingButton> : null}
+              ? <LoadingButton isLoading={busy === 'remove'} onClick={() => setConfirmRemove(true)}>Remove sample data</LoadingButton> : null}
           </Inline>
+          <ModalTransition>
+            {confirmRemove ? <RemoveSampleModal projectKey={projectKey} run={run} onConfirm={confirmRemoveSeed} onCancel={() => setConfirmRemove(false)} /> : null}
+          </ModalTransition>
         </Stack>
       ) : null}
 

@@ -57,14 +57,25 @@ export function makeFakeJira(opts = {}) {
     assigneeInvalid: !!opts.assigneeInvalid,
     linkTypes: opts.linkTypes ?? [{ id: '10000', name: 'Relates', inward: 'relates to', outward: 'relates to' }, { id: '10001', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }],
     issueTypes: [{ id: '10001', name: 'Task', subtask: false, hierarchyLevel: 0 }, { id: '10002', name: 'Sub-task', subtask: true, hierarchyLevel: -1 }, { id: '10003', name: 'Epic', subtask: false, hierarchyLevel: 1 }],
+    // GET /rest/api/3/field: system fields plus one text field and three people fields.
+    fields: opts.fields ?? [
+      { id: 'summary', name: 'Summary', custom: false, schema: { type: 'string', system: 'summary' } },
+      { id: 'description', name: 'Description', custom: false, schema: { type: 'string', system: 'description' } },
+      { id: 'customfield_10040', name: 'Acceptance criteria', custom: true, schema: { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea', customId: 10040 } },
+      { id: 'customfield_10050', name: 'Approver', custom: true, schema: { type: 'user', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:userpicker', customId: 10050 } },
+      { id: 'customfield_10051', name: 'Reviewers', custom: true, schema: { type: 'array', items: 'user', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:multiuserpicker', customId: 10051 } },
+      { id: 'customfield_10052', name: 'Owning group', custom: true, schema: { type: 'group', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:grouppicker', customId: 10052 } },
+    ],
     calls: [],
     overrides: [],
+    // Issue keys the user cannot browse (an issue security level); the app still sees them.
+    hiddenFromUser: new Set(),
   };
   Object.assign(st.perms, opts.perms ?? {});
   const tick = () => (st.clock += 1000);
   const res = (status, json = null, retryAfter = null) => ({ ok: status >= 200 && status < 300, status, json, retryAfter });
 
-  function addIssue({ key, summary, labels = [], description = null, typeId = '10001', status = '1', fixVersions = [], assignee = null, created }) {
+  function addIssue({ key, summary, labels = [], description = null, typeId = '10001', status = '1', fixVersions = [], assignee = null, created, parentKey = null }) {
     const num = key ? Number(key.split('-').pop()) : st.nextNum;
     st.nextNum = Math.max(st.nextNum, num + 1);
     const k = key ?? `${projectKey}-${num}`;
@@ -82,10 +93,13 @@ export function makeFakeJira(opts = {}) {
         fixVersions: fixVersions.map((name) => ({ name })),
         created: toJiraTime(created ?? tick()),
         assignee: assignee ? { accountId: assignee } : null,
+        subtasks: [],
+        ...(parentKey ? { parent: { key: parentKey } } : {}),
       },
       changelog: [],
     };
     st.issues.set(k, issue);
+    if (parentKey) st.issues.get(parentKey).fields.subtasks.push({ id: issue.id, key: k });
     return issue;
   }
 
@@ -165,6 +179,19 @@ export function makeFakeJira(opts = {}) {
       if (r) return r;
     }
     let m;
+    const canSee = (issue) => mode !== 'user' || !st.hiddenFromUser.has(issue.key);
+    if (method === 'POST' && path === '/rest/api/3/issue/bulkfetch') {
+      const wanted = (body.issueIdsOrKeys ?? []).map(String);
+      if (wanted.length > 100) return res(400, { errorMessages: ['at most 100 issues'] });
+      const issues = [];
+      const issueErrors = [];
+      for (const k of wanted) {
+        const issue = [...st.issues.values()].find((i) => i.key === k || i.id === k);
+        if (issue && canSee(issue)) issues.push(view(issue, body.fields));
+        else issueErrors.push({ issueIdsOrKeys: [k], errorMessages: ['not found or no permission'] });
+      }
+      return res(200, { issues, issueErrors });
+    }
     if (method === 'GET' && path === '/rest/api/3/status') {
       return res(200, Object.values(STATUSES).map((s) => ({ id: s.id, name: s.name, statusCategory: { key: s.cat } })));
     }
@@ -178,6 +205,7 @@ export function makeFakeJira(opts = {}) {
       return res(200, { issueTypes: clone(st.issueTypes), maxResults: 50, startAt: 0, total: st.issueTypes.length });
     }
     if (method === 'GET' && path === '/rest/api/3/issueLinkType') return res(200, { issueLinkTypes: clone(st.linkTypes) });
+    if (method === 'GET' && path === '/rest/api/3/field') return res(200, clone(st.fields));
     if (method === 'POST' && path === '/rest/api/3/issue/bulk') {
       const issues = [];
       const errors = [];
@@ -226,12 +254,18 @@ export function makeFakeJira(opts = {}) {
     }
     if ((m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(path))) {
       const issue = st.issues.get(m[1]);
-      if (!issue) return res(404, { errorMessages: ['Issue does not exist'] });
+      if (!issue || !canSee(issue)) return res(404, { errorMessages: ['Issue does not exist'] });
       if (method === 'GET') {
         const f = url.searchParams.get('fields');
         return res(200, view(issue, f ? f.split(',') : null));
       }
       if (method === 'DELETE') {
+        if (issue.fields.subtasks.length && url.searchParams.get('deleteSubtasks') !== 'true') {
+          return res(400, { errorMessages: ['The issue has subtasks; set deleteSubtasks to delete them.'] });
+        }
+        for (const sub of issue.fields.subtasks) st.issues.delete(sub.key);
+        const parent = issue.fields.parent ? st.issues.get(issue.fields.parent.key) : null;
+        if (parent) parent.fields.subtasks = parent.fields.subtasks.filter((x) => x.key !== issue.key);
         st.issues.delete(issue.key);
         for (const other of st.issues.values()) {
           other.fields.issuelinks = other.fields.issuelinks.filter((l) => (l.inwardIssue ?? l.outwardIssue).key !== issue.key);
@@ -240,7 +274,7 @@ export function makeFakeJira(opts = {}) {
       }
     }
     if (method === 'POST' && path === '/rest/api/3/search/jql') {
-      const all = [...st.issues.values()].filter((i) => matches(i, body.jql)).sort(sortKeys);
+      const all = [...st.issues.values()].filter((i) => canSee(i) && matches(i, body.jql)).sort(sortKeys);
       const start = Number(body.nextPageToken ?? 0);
       const size = Math.min(body.maxResults ?? 50, st.searchPageSize);
       const page = all.slice(start, start + size);

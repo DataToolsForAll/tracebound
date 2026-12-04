@@ -40,6 +40,11 @@ Be aware of what has and has not been run:
   with a written reason, the audit chain check and a frozen baseline. Checks that need a second
   user or have not been run yet are listed in
   [docs/judge-guide.md](docs/judge-guide.md#before-submission-checks-on-a-real-site).
+- **Update of 4 December 2026** (297 tests offline; also checked on a real Jira site that day, including records made by the earlier version): fresh Browse-projects checks before
+  stored baselines, audit records and sample-data runs are returned, with issues the viewer cannot
+  see left out; "Remove sample data" asks for confirmation and deletes only the issues the run
+  created; no account IDs are stored (see [Data Tracebound stores](#data-tracebound-stores)); the
+  Baselines, Audit log and Settings tabs stay available when a project has no trace issues.
 
 Setup and user guide: [docs/setup.md](docs/setup.md). Support: [SUPPORT.md](SUPPORT.md).
 Terms: [TERMS.md](TERMS.md). Privacy: [PRIVACY.md](PRIVACY.md).
@@ -66,8 +71,8 @@ You need to be a Jira site admin to install an app.
    type a reason of at least 10 characters and confirm. The **Audit log** tab shows the record; click
    **Verify chain**.
 
-When you are done: the green banner on Traceability has **Remove sample data**. It deletes every sample
-issue; the audit log keeps its records.
+When you are done: the green banner on Traceability has **Remove sample data**. After you confirm, it
+deletes the sample issues it created; the audit log keeps its records.
 
 The full judge walk-through with expected results is in [docs/judge-guide.md](docs/judge-guide.md).
 
@@ -110,6 +115,8 @@ Settings (project page > **Settings**, needs *Administer projects*):
   chosen from a list of the project's issue types (if that list cannot be read, you type the exact
   names and they are checked when you save);
 - up to 4 extra substantive fields, such as an acceptance-criteria custom field (`customfield_NNNNN`);
+  only text, number, date and select fields are accepted (checked against Jira's field list when you
+  save), never a user or group picker;
 - an optional list of link types to count (empty means all).
 
 **Direction convention.** Links Tracebound creates itself (sample data, re-verification tasks) always
@@ -171,8 +178,10 @@ Link states: VERIFIED, SUSPECT, CLEARED, NOT RUN.
 ## Audit log and baselines
 
 - Every settings change, clearance, re-verification task, baseline and sample-data run appends a
-  record to the project's audit log. Each record stores the SHA-256 hash of its own content and the hash
-  of the record before it. **Verify chain** re-reads the whole chain and reports the first record whose
+  record to the project's audit log. A record says what was done and when, not who did it (no account
+  IDs are stored; records made before the 4 December 2026 update still hold one inside the hashed
+  content, which is not shown or returned). Each record stores the SHA-256 hash of its own content
+  and the hash of the record before it. **Verify chain** re-reads the whole chain and reports the first record whose
   content, link or sequence no longer matches; the newest record is also checked against the
   stored head (sequence and hash), so rewriting only the last record is caught too. This makes later edits to stored records evident
   (tamper-evident); it cannot stop someone with direct access to the app's storage from rewriting
@@ -186,7 +195,7 @@ Link states: VERIFIED, SUSPECT, CLEARED, NOT RUN.
 
 | Scope | Why |
 |---|---|
-| `read:jira-work` | Read issues (search), change history (bulk and per-issue changelog), statuses, issue link types, transitions, create metadata, your project permissions and projects. |
+| `read:jira-work` | Read issues (search), change history (bulk and per-issue changelog), statuses, issue link types, transitions, create metadata, the field list (to refuse people fields as substantive fields), your project permissions and projects. |
 | `write:jira-work` | Sample data creates issues, links and transitions and later deletes them; a re-verification task is created when you ask for one. |
 | `storage:app` | Forge key-value storage for project settings, sample-data runs, clearances, the hash-chained audit log and baselines. |
 
@@ -212,11 +221,23 @@ Who does what:
 
 ## Data Tracebound stores
 
-In Forge storage, per project: settings, sample-data run state, clearances (issue keys, reason,
-your account id, time), audit records (issue keys, action, account id, time, hashes; a clearance
+Tracebound stores no Atlassian account IDs, and no names or email addresses from people's Jira
+accounts. In Forge storage, per project: settings (and when they were saved), sample-data run state,
+clearances (issue keys, reason, time), audit records (issue keys, action, time, hashes; a clearance
 record also keeps the before and after text of the field it cleared, so the audit shows what was
-judged not substantive) and baselines (issue keys, summaries, states, and hashes of the normalised
-summary and description, not the descriptions themselves). Nothing leaves Atlassian's platform.
+judged not substantive, with @mentions and account IDs replaced by "[mention]") and baselines (issue
+keys, summaries, states, and hashes of the normalised summary and description, not the descriptions
+themselves). The audit log records what was done and when, not who. Reasons people type are stored as
+written, so do not put personal details in them. People fields (user or group pickers) cannot be
+extra substantive fields: saving settings that name one is refused. Who edited a field is read live
+from Jira's change history when you open a change and is not stored. Nothing leaves Atlassian's
+platform.
+
+Records made before the 4 December 2026 update keep, inside the stored record, the Atlassian account
+ID of the person who did the action (in audit records and baselines it is part of the tamper-evident
+hash and cannot be removed without breaking verification). It is no longer shown or returned, it is
+never copied into a new record, and it is deleted with the app's storage on uninstall.
+Details: [PRIVACY.md](PRIVACY.md).
 
 ## Rovo agent and MCP (optional)
 

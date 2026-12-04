@@ -26,7 +26,7 @@ export async function readHead(store, projectKey) {
 /**
  * @param {object} store
  * @param {string} projectKey
- * @param {{type:string, actor:string|null, subject:object, data:object}} body
+ * @param {{type:string, subject:object, data:object}} body  no account id: records say what and when, not who
  * @param {string} nowIso
  */
 export async function appendAudit(store, projectKey, body, nowIso) {

@@ -17,15 +17,22 @@ export function itemTextHash(summary, descriptionAdf) {
 
 /**
  * @param {ReturnType<import('./trace.js').computeTrace>} trace  computed WITHOUT onlyGaps
- * @param {{projectKey:string, name:string, release:string|null, createdAtIso:string, createdBy:string|null,
+ * @param {{projectKey:string, name:string, release:string|null, createdAtIso:string,
  *   textHashes:Object<string,string>, auditHead?:{seq:number, hash:string}|null, sample?:boolean}} meta
+ *   Only these fields enter the payload. No personal data: there is no createdBy. The hash is over
+ *   the stored JSON as written, so baselines from older builds that carry createdBy still verify.
  */
 export function buildBaseline(trace, meta) {
-  const { textHashes = {}, ...rest } = meta;
+  const { projectKey, name, createdAtIso, auditHead, sample } = meta;
+  const textHashes = meta.textHashes ?? {};
   const payload = {
     schema: 1,
     engineVersion: ENGINE_VERSION,
-    ...rest,
+    projectKey,
+    name,
+    createdAtIso,
+    ...(auditHead !== undefined ? { auditHead } : {}),
+    ...(sample !== undefined ? { sample } : {}),
     release: meta.release ?? null,
     readiness: trace.readiness,
     kpis: trace.kpis,

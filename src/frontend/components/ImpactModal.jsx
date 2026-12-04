@@ -8,7 +8,7 @@ import { LINK_STATES, UPSTREAM_STATES, ITEM_STATES, stateOf } from '../lib/state
 import {
   fieldLabel, changeReasonText, passSourceNote, fieldChangeView, isOpaqueField,
 } from '../lib/diff.js';
-import { checkReason, REASON_MAX } from '../lib/forms.js';
+import { checkReason, REASON_MAX, REASON_PRIVACY_HINT } from '../lib/forms.js';
 import { formatDateTime, issuePath, plural } from '../lib/format.js';
 import { DiffText, DiffLegend } from './DiffText.jsx';
 import { ErrorBanner } from './ErrorBanner.jsx';
@@ -209,10 +209,7 @@ export const ImpactModal = ({ target, onClose, onChanged, locale }) => {
               <SectionMessage appearance="information" title={`Cleared as not substantive (audit record #${entry.clearance.auditSeq ?? '-'})`}>
                 <Stack space="space.050">
                   <Text>Reason: {entry.clearance.reason}</Text>
-                  <Inline space="space.100" alignBlock="center">
-                    {entry.clearance.by ? <User accountId={entry.clearance.by} /> : null}
-                    <Text size="small">{formatDateTime(entry.clearance.at, { locale })}</Text>
-                  </Inline>
+                  <Text size="small">Cleared {formatDateTime(entry.clearance.at, { locale })}</Text>
                 </Stack>
               </SectionMessage>
             ) : null}
@@ -242,6 +239,7 @@ export const ImpactModal = ({ target, onClose, onChanged, locale }) => {
                   onChange={(e) => setReason(e.target.value ?? '')}
                 />
                 <Text size="small">{reasonCheck.message}</Text>
+                <Text size="small">{REASON_PRIVACY_HINT}</Text>
                 <Inline space="space.100">
                   <LoadingButton appearance="warning" isLoading={busy === 'clear'} isDisabled={!reasonCheck.ok || !!busy} onClick={clear}>Confirm clearance</LoadingButton>
                   <Button appearance="subtle" onClick={() => setClearing(false)}>Cancel</Button>

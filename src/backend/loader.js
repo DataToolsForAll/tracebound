@@ -16,14 +16,18 @@ export const SEARCH_FIELDS = Object.freeze([
   'statuscategorychangedate', 'assignee',
 ]);
 
-/** JQL selecting the trace issues of one project under a config. */
-export function traceJql(projectKey, config) {
+/**
+ * JQL selecting the trace issues of one project under a config, optionally limited to a list of
+ * issue keys (the sample seeder limits its baseline to the issues its run created).
+ */
+export function traceJql(projectKey, config, onlyKeys = null) {
   const values = config.roleMode === 'issueTypes'
     ? Object.values(config.issueTypes ?? {}).filter(Boolean)
     : Object.values(config.labels);
   const field = config.roleMode === 'issueTypes' ? 'issuetype' : 'labels';
   if (!values.length) return null;
-  return `project = ${jqlQuote(projectKey)} AND ${field} in (${values.map(jqlQuote).join(', ')}) ORDER BY key ASC`;
+  const keys = onlyKeys ? ` AND key in (${onlyKeys.map(jqlQuote).join(', ')})` : '';
+  return `project = ${jqlQuote(projectKey)} AND ${field} in (${values.map(jqlQuote).join(', ')})${keys} ORDER BY key ASC`;
 }
 
 /**
@@ -179,10 +183,15 @@ export async function loadChangelogs(jira, issueIds, fieldIds) {
  * @param {object} jira
  * @param {string} projectKey
  * @param {object} config  engine Config
- * @param {{store:object, nowMs:number, jiraApp?:object, includeDescription?:boolean, reconcileIssueIds?:string[], maxIssues?:number}} opts  jiraApp fills the shared status cache
+ * @param {{store:object, nowMs:number, jiraApp?:object, includeDescription?:boolean, reconcileIssueIds?:string[], maxIssues?:number, onlyIssueKeys?:string[]}} opts
+ *   jiraApp fills the shared status cache; onlyIssueKeys (at most 100) limits the snapshot to those issues
  */
 export async function loadProjectSnapshot(jira, projectKey, config, opts) {
-  const jql = traceJql(projectKey, config);
+  const only = opts.onlyIssueKeys ? [...new Set(opts.onlyIssueKeys)] : null;
+  if (only && only.length > 100) {
+    throw new AppError(CODES.TOO_LARGE, `At most 100 issues can be named for one snapshot (got ${only.length}).`);
+  }
+  const jql = only && !only.length ? null : traceJql(projectKey, config, only);
   if (!jql) {
     return {
       snapshot: { issues: [], changelogs: {}, statusCatById: {}, projectKey },

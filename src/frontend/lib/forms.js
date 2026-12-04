@@ -3,6 +3,8 @@
 export const REASON_MIN = 10;
 export const REASON_MAX = 500;
 export const BASELINE_NAME_MAX = 80;
+/** Shown under the clearance reason: the reason is stored exactly as typed. */
+export const REASON_PRIVACY_HINT = 'The reason is stored as you write it. Do not include names, email addresses or other personal details.';
 export const MAX_CUSTOM_FIELDS = 4;
 
 /** @returns {{ok:boolean, length:number, message:string}} */

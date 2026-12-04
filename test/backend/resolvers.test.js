@@ -99,9 +99,10 @@ test('saveConfig needs Administer projects, validates, and is audited', async ()
   w.jira.state.perms.ADMINISTER_PROJECTS = true;
   const bad = await h['project.saveConfig']({ payload: { config: { labels: { req: 'two words' } } }, context: projectCtx() });
   assert.equal(bad.error.code, 'CONFIG_INVALID');
-  const ok = await h['project.saveConfig']({ payload: { config: { substantiveFieldIds: ['customfield_10100'] } }, context: projectCtx() });
+  // customfield_10040 is the fake site's text field (people fields are refused: people-fields.test.js).
+  const ok = await h['project.saveConfig']({ payload: { config: { substantiveFieldIds: ['customfield_10040'] } }, context: projectCtx() });
   assert.equal(ok.ok, true);
-  assert.deepEqual(ok.data.config.substantiveFieldIds, ['summary', 'description', 'customfield_10100']);
+  assert.deepEqual(ok.data.config.substantiveFieldIds, ['summary', 'description', 'customfield_10040']);
   const audit = await h['audit.list']({ payload: {}, context: projectCtx() });
   assert.equal(audit.data.records[0].type, 'CONFIG_SAVED');
 });

@@ -3,9 +3,11 @@
 // Every handler returns {ok:true, data} or {ok:false, error:{code, message, hint}}; none throws.
 // projectKey and issueKey come from req.context.extension, never from the payload, except on
 // the admin page, where the typed project key is checked with mypermissions.
+// No personal data: the caller's account id (req.context.accountId) is never read here, so it
+// cannot reach storage, a queue payload or a log line. Jira itself checks who the caller is.
 import { impactOf, findTraceEntry, DEFAULT_CONFIG } from '../engine/index.js';
 import { AppError, CODES, toResult, isNeedsAuth } from './errors.js';
-import { checkIssueKey, checkProjectKey } from './util.js';
+import { checkIssueKey, checkProjectKey, checkRelease } from './util.js';
 import { K, queryAll } from './keys.js';
 import { getConfig, saveConfig } from './config.js';
 import { checkPermissions, requirePermissions } from './permissions.js';
@@ -16,7 +18,9 @@ import { startSeed, startRemove, reconcileRun } from './seeder.js';
 import { freezeBaseline, listBaselines, getBaseline, verifyBaseline } from './baselines.js';
 import { listAudit, verifyAudit } from './audit.js';
 import { runHealth } from './health.js';
-import { projectIssueTypeNames } from './jiraOps.js';
+import { projectIssueTypeNames, substantiveFieldProblems } from './jiraOps.js';
+import { filterAuditRecords, filterBaselinePayload, filterSeedRun } from './visibility.js';
+import { auditRecordForReader, cleanLegacyPeople, readSeedRun } from './legacy.js';
 
 function projectFrom(req) {
   const key = req?.context?.extension?.project?.key;
@@ -30,7 +34,6 @@ function issueFrom(req) {
   return checkIssueKey(key);
 }
 
-const actorOf = (req) => req?.context?.accountId ?? null;
 const pl = (req) => req?.payload ?? {};
 const UNFINISHED = new Set(['queued', 'running', 'removing']);
 
@@ -53,10 +56,12 @@ export function makeHandlers(deps) {
   const userDeps = { jira: deps.jiraUser, jiraApp: deps.jiraApp, store: deps.store, now: deps.now };
 
   async function seedStatus(projectKey, runId) {
-    const stored = runId ? await deps.store.get(K.seedRun(runId)) : null;
+    const stored = runId ? await readSeedRun(deps.store, runId) : null;
     if (!stored || stored.projectKey !== projectKey) throw new AppError(CODES.NOT_FOUND, 'That sample-data run was not found.');
     // A run whose job died is marked failed here, so the page offers Retry or Remove.
     const run = await reconcileRun({ store: deps.store, queue: deps.queue, now: deps.now }, stored);
+    // The run is stored by the app: issues the caller cannot see now are left out.
+    const shown = await filterSeedRun(deps.jiraUser, run);
     let queue = null;
     if (UNFINISHED.has(run.status) && run.jobId) {
       try {
@@ -65,7 +70,14 @@ export function makeHandlers(deps) {
         queue = null;
       }
     }
-    return { run, queue };
+    return { run: shown, queue };
+  }
+
+  /** Stored baselines and audit records are read only by callers who can browse the project. */
+  async function browsable(req, action) {
+    const projectKey = projectFrom(req);
+    await requirePermissions(deps.jiraUser, projectKey, ['BROWSE_PROJECTS'], action);
+    return projectKey;
   }
 
   /** Admin page: the project is typed by the user, so Browse projects is checked first. */
@@ -75,15 +87,31 @@ export function makeHandlers(deps) {
     return projectKey;
   }
 
+  /** Removes old account ids from the project's unhashed records once; never fails the caller. */
+  async function cleanLegacy(projectKey) {
+    try {
+      await cleanLegacyPeople(deps.store, projectKey);
+    } catch {
+      // Tried again on the next view: the marker is written only after a full pass.
+    }
+  }
+
   const seedDeps = () => ({ jira: deps.jiraUser, store: deps.store, queue: deps.queue, now: deps.now, uuid: deps.uuid });
 
   const h = {
     'project.getView': (req) => toResult(async () => {
       const projectKey = projectFrom(req);
-      const { release = null, onlyGaps = false } = pl(req);
-      const r = await loadProjectTrace(userDeps, projectKey, { release: release || null, onlyGaps: !!onlyGaps });
+      const release = checkRelease(pl(req).release);
+      const { onlyGaps = false } = pl(req);
+      // The one-time clean-up runs alongside the read, so the view does not wait for it twice.
+      const [r] = await Promise.all([
+        loadProjectTrace(userDeps, projectKey, { release, onlyGaps: !!onlyGaps }),
+        cleanLegacy(projectKey),
+      ]);
       const ptr = await deps.store.get(K.seedProj(projectKey));
-      const seed = ptr?.runId ? (await deps.store.get(K.seedRun(ptr.runId))) ?? null : null;
+      const stored = ptr?.runId ? await readSeedRun(deps.store, ptr.runId) : null;
+      // Issues just read as the user are known visible; only the rest are checked.
+      const seed = await filterSeedRun(deps.jiraUser, stored, { known: new Set(r.snapshot.issues.map((i) => i.key)) });
       return {
         projectKey,
         configured: r.cfg.configured,
@@ -118,7 +146,16 @@ export function makeHandlers(deps) {
             { hint: 'Pick issue types from the list for this project, or use role labels.' });
         }
       }
-      return saveConfig(deps.store, projectKey, input, actorOf(req), deps.now().toISOString());
+      // A people field (user or group picker) would put names into clearance records.
+      const customIds = Array.isArray(input.substantiveFieldIds)
+        ? [...new Set(input.substantiveFieldIds.filter((f) => typeof f === 'string' && /^customfield_\d{1,10}$/.test(f.trim())).map((f) => f.trim()))]
+        : [];
+      const fieldProblems = await substantiveFieldProblems(deps.jiraUser, customIds);
+      if (fieldProblems.length) {
+        throw new AppError(CODES.CONFIG_INVALID, `The settings were not saved: ${fieldProblems.join(' ')}`,
+          { hint: 'Use a text field, such as an acceptance-criteria field, or leave the extra fields empty.' });
+      }
+      return saveConfig(deps.store, projectKey, input, deps.now().toISOString());
     }),
 
     // Issue types the caller can create in the context project (createmeta, as the user), for the
@@ -134,7 +171,7 @@ export function makeHandlers(deps) {
       const cfg = await getConfig(deps.store, projectKey);
       if (cfg.configured) return cfg;
       await requirePermissions(deps.jiraUser, projectKey, ['BROWSE_PROJECTS', 'EDIT_ISSUES'], 'set up Tracebound');
-      return saveConfig(deps.store, projectKey, DEFAULT_CONFIG, actorOf(req), deps.now().toISOString());
+      return saveConfig(deps.store, projectKey, DEFAULT_CONFIG, deps.now().toISOString());
     }),
 
     'link.getImpact': (req) => toResult(async () => {
@@ -150,31 +187,36 @@ export function makeHandlers(deps) {
       const projectKey = projectFrom(req);
       const { kind, fingerprint, reason } = pl(req);
       const [downKey, upKey] = checkPair(projectKey, pl(req).downKey, pl(req).upKey);
-      return clearEntry(userDeps, { projectKey, downKey, upKey, kind, fingerprint, reason, actor: actorOf(req) });
+      return clearEntry(userDeps, { projectKey, downKey, upKey, kind, fingerprint, reason });
     }),
 
     'link.createReverifyTask': (req) => toResult(async () => {
       const projectKey = projectFrom(req);
       const [downKey, upKey] = checkPair(projectKey, pl(req).downKey, pl(req).upKey);
-      return createReverifyTask(userDeps, { projectKey, downKey, upKey, note: pl(req).note, actor: actorOf(req) });
+      return createReverifyTask(userDeps, { projectKey, downKey, upKey, note: pl(req).note });
     }),
 
+    // Start and remove return the stored run too, so it is filtered like seed.status.
     'seed.start': (req) => toResult(async () => {
       const projectKey = projectFrom(req);
-      return startSeed(seedDeps(), { projectKey, actor: actorOf(req) });
+      return filterSeedRun(deps.jiraUser, await startSeed(seedDeps(), { projectKey }));
     }),
 
-    'seed.status': (req) => toResult(async () => seedStatus(projectFrom(req), String(pl(req).runId ?? ''))),
+    'seed.status': (req) => toResult(async () => {
+      const projectKey = await browsable(req, 'see sample-data status');
+      return seedStatus(projectKey, String(pl(req).runId ?? ''));
+    }),
 
     'seed.remove': (req) => toResult(async () => {
-      const projectKey = projectFrom(req);
-      return startRemove(seedDeps(), { projectKey, runId: String(pl(req).runId ?? '') });
+      // Browse projects first: startRemove returns an already removed run before its own check.
+      const projectKey = await browsable(req, 'remove sample data');
+      return filterSeedRun(deps.jiraUser, await startRemove(seedDeps(), { projectKey, runId: String(pl(req).runId ?? '') }));
     }),
 
     // Admin-page variants: same logic, project typed by the user and permission-checked.
     'admin.seedStart': (req) => toResult(async () => {
       const projectKey = await adminProject(req);
-      return startSeed(seedDeps(), { projectKey, actor: actorOf(req) });
+      return filterSeedRun(deps.jiraUser, await startSeed(seedDeps(), { projectKey }));
     }),
 
     'admin.seedStatus': (req) => toResult(async () => {
@@ -187,22 +229,36 @@ export function makeHandlers(deps) {
 
     'admin.seedRemove': (req) => toResult(async () => {
       const projectKey = await adminProject(req);
-      return startRemove(seedDeps(), { projectKey, runId: String(pl(req).runId ?? '') });
+      return filterSeedRun(deps.jiraUser, await startRemove(seedDeps(), { projectKey, runId: String(pl(req).runId ?? '') }));
     }),
 
     'baseline.freeze': (req) => toResult(async () => {
       const projectKey = projectFrom(req);
       await requirePermissions(deps.jiraUser, projectKey, ['BROWSE_PROJECTS', 'EDIT_ISSUES'], 'freeze a baseline');
-      const { meta } = await freezeBaseline(userDeps, { projectKey, name: pl(req).name, release: pl(req).release || null, actor: actorOf(req) });
+      const release = checkRelease(pl(req).release);
+      const { meta } = await freezeBaseline(userDeps, { projectKey, name: pl(req).name, release });
       return meta;
     }),
 
-    'baseline.list': (req) => toResult(async () => listBaselines(deps.store, projectFrom(req))),
-    'baseline.get': (req) => toResult(async () => getBaseline(deps.store, projectFrom(req), String(pl(req).id ?? ''))),
-    'baseline.verify': (req) => toResult(async () => verifyBaseline(deps.store, projectFrom(req), String(pl(req).id ?? ''))),
+    'baseline.list': (req) => toResult(async () => listBaselines(deps.store, await browsable(req, 'list baselines'))),
+    'baseline.get': (req) => toResult(async () => {
+      const projectKey = await browsable(req, 'read a baseline');
+      const b = await getBaseline(deps.store, projectKey, String(pl(req).id ?? ''));
+      // Frozen summaries are shown only for issues the caller can see now.
+      const { payload, hiddenCount } = await filterBaselinePayload(deps.jiraUser, projectKey, b.payload);
+      return { ...b, payload, hiddenCount };
+    }),
+    'baseline.verify': (req) => toResult(async () => verifyBaseline(deps.store, await browsable(req, 'verify a baseline'), String(pl(req).id ?? ''))),
 
-    'audit.list': (req) => toResult(async () => listAudit(deps.store, projectFrom(req), { beforeSeq: pl(req).beforeSeq, limit: pl(req).limit })),
-    'audit.verify': (req) => toResult(async () => verifyAudit(deps.store, projectFrom(req))),
+    'audit.list': (req) => toResult(async () => {
+      const projectKey = await browsable(req, 'read the audit log');
+      const page = await listAudit(deps.store, projectKey, { beforeSeq: pl(req).beforeSeq, limit: pl(req).limit });
+      // Records about issues the caller cannot see now (field text, keys) are omitted. Records from
+      // older builds are returned without their actor and with mentions replaced (legacy.js).
+      const { records, hiddenCount } = await filterAuditRecords(deps.jiraUser, projectKey, page.records);
+      return { ...page, records: records.map(auditRecordForReader), hiddenCount };
+    }),
+    'audit.verify': (req) => toResult(async () => verifyAudit(deps.store, await browsable(req, 'verify the audit log'))),
 
     'issue.getPanel': (req) => toResult(async () => {
       const issueKey = issueFrom(req);
@@ -256,8 +312,9 @@ export function makeHandlers(deps) {
           visible = false; // deleted project, invalid key or no access: not listed
         }
         if (!visible) continue;
+        await cleanLegacy(projectKey);
         const ptr = await deps.store.get(K.seedProj(projectKey));
-        const run = ptr?.runId ? await deps.store.get(K.seedRun(ptr.runId)) : null;
+        const run = ptr?.runId ? await readSeedRun(deps.store, ptr.runId) : null;
         out.push({
           projectKey,
           roleMode: r.value?.roleMode ?? 'labels',

@@ -155,7 +155,7 @@ test('B4 429 on create returns a retry with retryAfter, then resumes and finishe
   const w = makeWorld();
   let n = 0;
   w.jira.override(({ path }) => (path === '/rest/api/3/issue/bulk' && n++ === 0 ? { ok: false, status: 429, json: null, retryAfter: 7 } : undefined));
-  const run = await startSeed({ jira: w.jira.asUser, store: w.store, queue: w.queue, now: w.now, uuid: w.uuid }, { projectKey: 'PUMP', actor: 'user-1' });
+  const run = await startSeed({ jira: w.jira.asUser, store: w.store, queue: w.queue, now: w.now, uuid: w.uuid }, { projectKey: 'PUMP' });
   const r1 = await runSeed(w.jobDeps, { runId: run.runId, retryCount: 0 });
   assert.deepEqual(r1, { retry: { retryAfter: 7 } });
   const r2 = await runSeed(w.jobDeps, { runId: run.runId, retryCount: 1 });
@@ -166,7 +166,7 @@ test('B4 429 on create returns a retry with retryAfter, then resumes and finishe
 test('B4 rate limit after 5 retries marks the run failed', async () => {
   const w = makeWorld();
   w.jira.override(({ path }) => (path === '/rest/api/3/issue/bulk' ? { ok: false, status: 429, json: null, retryAfter: null } : undefined));
-  const run = await startSeed({ jira: w.jira.asUser, store: w.store, queue: w.queue, now: w.now, uuid: w.uuid }, { projectKey: 'PUMP', actor: 'u' });
+  const run = await startSeed({ jira: w.jira.asUser, store: w.store, queue: w.queue, now: w.now, uuid: w.uuid }, { projectKey: 'PUMP' });
   assert.deepEqual(await runSeed(w.jobDeps, { runId: run.runId, retryCount: 4 }), { retry: { retryAfter: 10 } });
   assert.deepEqual(await runSeed(w.jobDeps, { runId: run.runId, retryCount: 5 }), { status: 'failed' });
   const after = await w.store.get(K.seedRun(run.runId));
@@ -226,7 +226,7 @@ test('seed.status returns the run plus queue stats while unfinished', async () =
   assert.equal(other.error.code, 'NOT_FOUND');
 });
 
-test('remove sample data: issues and re-verification tasks deleted, audit kept and intact', async () => {
+test('remove sample data: the run\'s issues deleted, a user-created task with the run label kept, audit intact', async () => {
   const w = await seeded();
   const req7 = w.jira.byRef('REQ-7').key;
   w.jira.edit(req7, 'description', [REQ7_TEXT[0].replace('25 units', '20 units'), REQ7_TEXT[1]]);
@@ -237,15 +237,19 @@ test('remove sample data: issues and re-verification tasks deleted, audit kept a
   const r = await w.h['seed.remove']({ payload: { runId: w.runId }, context: projectCtx() });
   assert.equal(r.data.status, 'removing');
   await drainQueue(w.queue, w.jobDeps, 1);
-  assert.equal(w.jira.state.issues.size, 0);
+  // The re-verification task was created by a user, not by the run: it is left in place.
+  assert.deepEqual([...w.jira.state.issues.keys()], [task.data.taskKey]);
   const run = await w.store.get(K.seedRun(w.runId));
   assert.equal(run.status, 'removed');
+  assert.ok(run.warnings.some((x) => /^1 other issue\(s\) carry the label tb-run-/.test(x)));
+  // No delete asked Jira to delete subtasks.
+  for (const c of w.jira.calls('DELETE')) assert.equal(c.query.deleteSubtasks, undefined);
   assert.equal(await w.store.get(K.seedProj('PUMP')), undefined);
   const v = await verifyAudit(w.store, 'PUMP');
   assert.equal(v.ok, true);
   const list = await w.h['audit.list']({ payload: {}, context: projectCtx() });
   assert.equal(list.data.records[0].type, 'SEED_REMOVED');
-  assert.equal(list.data.records[0].data.deleted, 31);
+  assert.equal(list.data.records[0].data.deleted, 30);
   // Baselines are kept and flagged as sample.
   const bl = await w.h['baseline.list']({ payload: {}, context: projectCtx() });
   assert.equal(bl.data.length, 1);

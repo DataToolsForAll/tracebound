@@ -13,6 +13,21 @@ function parseRetryAfter(v) {
   return Number.isFinite(t) ? Math.max(0, Math.round((t - Date.now()) / 1000)) : null;
 }
 
+export const NON_JSON_MESSAGE = 'The response was not JSON.';
+
+/**
+ * A response body as JSON, or null when empty. A non-JSON body (an HTML error page, a proxy
+ * message) is not passed on: callers report the status code with a short generic message.
+ */
+export function parseBody(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: NON_JSON_MESSAGE };
+  }
+}
+
 /**
  * @param {'user'|'app'} mode
  */
@@ -26,15 +41,7 @@ export function makeJira(mode) {
     }
     try {
       const res = await requester().requestJira(assumeTrustedRoute(path), init);
-      const text = await res.text();
-      let json = null;
-      if (text) {
-        try {
-          json = JSON.parse(text);
-        } catch {
-          json = { message: text.slice(0, 500) };
-        }
-      }
+      const json = parseBody(await res.text());
       return { ok: res.ok, status: res.status, json, retryAfter: parseRetryAfter(res.headers?.get?.('Retry-After')) };
     } catch (e) {
       // The user has not granted the app access yet. @forge/api throws NeedsAuthenticationError

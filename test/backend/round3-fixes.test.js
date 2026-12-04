@@ -219,7 +219,7 @@ test('health uses the loader rule for bulkfetch and checks the change times', as
 test('audit verify detects a rewritten newest record with a recomputed hash', async () => {
   const { makeAuditRecord } = await import('../../src/engine/index.js');
   const store = makeFakeStore();
-  const body = (i) => ({ type: 'LINK_CLEARED', actor: 'u', subject: { downKey: `P-${i}`, upKey: 'P-1' }, data: { reason: `reason number ${i}` } });
+  const body = (i) => ({ type: 'LINK_CLEARED', subject: { downKey: `P-${i}`, upKey: 'P-1' }, data: { reason: `reason number ${i}` } });
   for (let i = 1; i <= 3; i++) await appendAudit(store, 'P', body(i), '2026-12-01T10:00:00.000Z');
   assert.equal((await verifyAudit(store, 'P')).ok, true);
   const r2 = await store.get(K.audit('P', 2));

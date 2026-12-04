@@ -6,7 +6,7 @@ import { appendAudit, listAudit, verifyAudit, readHead } from '../../src/backend
 import { K } from '../../src/backend/keys.js';
 import { GENESIS_HASH } from '../../src/engine/index.js';
 
-const body = (i) => ({ type: 'LINK_CLEARED', actor: 'u', subject: { downKey: `P-${i}`, upKey: 'P-1' }, data: { reason: `reason number ${i}` } });
+const body = (i) => ({ type: 'LINK_CLEARED', subject: { downKey: `P-${i}`, upKey: 'P-1' }, data: { reason: `reason number ${i}` } });
 const AT = '2026-12-01T10:00:00.000Z';
 
 test('B5 two appends racing for the same seq get seq 1 and 2 and a valid chain', async () => {

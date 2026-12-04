@@ -91,3 +91,61 @@ export async function projectIssueTypeNames(jira, projectKey) {
   const types = await listCreatableIssueTypes(jira, projectKey);
   return types.map((t) => String(t?.name ?? '')).filter(Boolean);
 }
+
+// Field value types whose changelog text is what people typed or picked from a list. Anything else
+// (user, group, array of users, an app's own type) is refused: for a people field the changelog's
+// before and after text are display names, and a clearance would store them.
+const TEXT_TYPES = new Set(['string', 'number', 'date', 'datetime', 'option', 'option-with-child']);
+const TEXT_ITEM_TYPES = new Set(['string', 'option']);
+
+function isTextField(f) {
+  const type = String(f?.schema?.type ?? '');
+  const items = String(f?.schema?.items ?? '');
+  return TEXT_TYPES.has(type) || (type === 'array' && TEXT_ITEM_TYPES.has(items));
+}
+
+/**
+ * The custom fields among fieldIds whose changelog text must not be stored: people fields and any
+ * other non-text field, and fields not on the site. Settings saved before the 4 December 2026
+ * update were not checked, so a clearance checks again before it stores field text.
+ * @param {object} jira
+ * @param {string[]} fieldIds
+ * @returns {Promise<Set<string>>}
+ */
+export async function nonTextFieldIds(jira, fieldIds) {
+  if (!fieldIds.length) return new Set();
+  const res = await jira.get('/rest/api/3/field');
+  const json = expectOk(res, { endpoint: 'GET /rest/api/3/field', permission: 'Browse projects', as: jira.mode });
+  const byId = new Map((Array.isArray(json) ? json : []).map((f) => [String(f?.id), f]));
+  return new Set(fieldIds.filter((id) => !byId.has(id) || !isTextField(byId.get(id))));
+}
+
+/**
+ * Problems with the custom fields chosen as substantive fields: unknown ids, and fields that do not
+ * hold text (people pickers above all). Uses GET /rest/api/3/field (read:jira-work). A failed call
+ * throws, so settings with custom fields are never saved unchecked.
+ * @param {object} jira
+ * @param {string[]} fieldIds  custom field ids (customfield_NNNNN)
+ * @returns {Promise<string[]>}
+ */
+export async function substantiveFieldProblems(jira, fieldIds) {
+  if (!fieldIds.length) return [];
+  const res = await jira.get('/rest/api/3/field');
+  const json = expectOk(res, { endpoint: 'GET /rest/api/3/field', permission: 'Browse projects', as: jira.mode });
+  const byId = new Map((Array.isArray(json) ? json : []).map((f) => [String(f?.id), f]));
+  const problems = [];
+  for (const id of fieldIds) {
+    const f = byId.get(id);
+    if (!f) {
+      problems.push(`${id} is not a field on this site.`);
+      continue;
+    }
+    const type = String(f.schema?.type ?? '');
+    const items = String(f.schema?.items ?? '');
+    if (!isTextField(f)) {
+      const kind = type === 'array' ? `a list of ${items || 'values'}` : (type || 'an unknown type');
+      problems.push(`${id} (${f.name ?? 'unnamed'}) holds ${kind}, not text. Tracebound keeps the before and after text of cleared changes, and it does not store people's names, so only text, number, date and select fields can be substantive.`);
+    }
+  }
+  return problems;
+}

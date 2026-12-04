@@ -78,8 +78,11 @@ If the banner is amber instead ("readiness X% when loaded, expected 92%"), it li
 4. Optional, the re-run: open a suspect test issue, move it out of Done and back to Done (or any
    Done-category status), then **Refresh**. That link turns VERIFIED.
 5. **Suspects** tab: every open and cleared item in one list, with **Review**.
-6. **Audit log** tab: the settings, sample-data, task and clearance records. Click **Verify chain**:
-   *"n records, chain intact"*.
+6. **Audit log** tab: the settings, sample-data, task and clearance records (what was done and when;
+   no account IDs are stored, and @mentions in stored field text are replaced). Click **Verify chain**:
+   *"n records, chain intact"*. If you used Tracebound before the 4 December 2026 update, records made
+   before it keep, inside the stored record, the account ID of the person who did the action (it is
+   part of the hash); it is not shown or returned, and those records still verify.
 7. **Baselines** tab: type `Release 2.1`, click **Freeze baseline**, then **Verify** on that row:
    **Hash matches**. **View** shows the frozen matrix and its SHA-256.
 
@@ -93,9 +96,11 @@ never assumes a change it cannot read was harmless); clear them with a reason.
 
 ## 6. Clean up
 
-On **Traceability** the green banner has **Remove sample data**. It deletes every issue labelled with
-the run label (including re-verification tasks created on sample tests). The audit log keeps its
-records and the sample baseline stays, marked *sample*. The same buttons are on **Tracebound setup**
+On **Traceability** the green banner has **Remove sample data**. It asks for confirmation first
+(**Delete sample issues**; Cancel deletes nothing), then deletes the issues the sample run created.
+Re-verification tasks created on sample tests are kept; delete them in Jira if you want them gone.
+The audit log keeps its records and the sample baseline stays, marked *sample*; the Baselines, Audit
+log and Settings tabs stay available. The same buttons are on **Tracebound setup**
 after you check the project.
 
 ## 7. Rovo and MCP (only on a site with Rovo)

@@ -10,7 +10,7 @@ import { fixture, basePair, P } from '../fixtures/build.js';
 const cfg = DEFAULT_CONFIG;
 const run = (f, clr = [], opts = {}, c = cfg) => computeTrace(f.snapshot(), c, clr, opts);
 const link = (r, testKey = 'P-2', itemKey = 'P-1') => r.links.find((l) => l.testKey === testKey && l.itemKey === itemKey);
-const clearOf = (l) => ({ kind: 'link', downKey: l.testKey, upKey: l.itemKey, fingerprint: l.fingerprint, reason: 'Reviewed and accepted', at: 'x', by: 'u', auditSeq: 1 });
+const clearOf = (l) => ({ kind: 'link', downKey: l.testKey, upKey: l.itemKey, fingerprint: l.fingerprint, reason: 'Reviewed and accepted', at: 'x', auditSeq: 1 });
 
 test('CREATED_AFTER clearance goes stale when the requirement is edited later, and the edit is shown', () => {
   const f = fixture().issue('P-1', 'req', { created: P + 100 }).issue('P-2', 'test').link('P-2', 'P-1').status('P-2', '3', P);

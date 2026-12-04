@@ -109,10 +109,11 @@ test('project page: NOT_CONFIGURED empty state, Load sample data, live progress,
   assert.match(ui.text(), /92%/);
 });
 
-test('project page: Remove sample data starts the remove job and shows progress', async () => {
+test('project page: Remove sample data starts the remove job (after the confirmation) and shows progress', async () => {
   const w = await seededWorld();
   const ui = await renderPage('project-page.jsx', { invokeImpl: viaHandlers(w.h, PROJECT_CTX), context: PROJECT_CTX });
   await ui.click('Remove sample data');
+  await ui.click('Delete sample issues');
   assert.match(ui.text(), /Removing sample data/);
   assert.ok(ui.calls.some((c) => c.key === 'seed.remove'));
 });
@@ -201,5 +202,7 @@ test('admin page: get-started steps, health checks for a typed project, sample d
   const plainCtx = { ...ctx, moduleKey: 'tb-admin' };
   const ui2 = await renderPage('admin-page.jsx', { invokeImpl: viaHandlers(w.h, plainCtx), context: plainCtx });
   assert.doesNotMatch(ui2.text(), /Get started in three steps/);
-  assert.match(ui2.text(), /Tracebound setup/);
+  // Jira shows the module title "Tracebound setup"; the page does not repeat it as a heading.
+  assert.equal(ui2.findAll('Heading', (n) => textOf(n) === 'Tracebound setup').length, 0);
+  assert.match(ui2.text(), /Health check/);
 });

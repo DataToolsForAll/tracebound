@@ -53,7 +53,8 @@ lets Tracebound read Jira as that person, so they only see issues they can alrea
 Settings (Traceability > **Settings**, needs the *Administer projects* permission):
 
 - role by label (the default) or by issue type;
-- up to 4 extra fields that count as substantive, such as an acceptance-criteria custom field;
+- up to 4 extra fields that count as substantive, such as an acceptance-criteria custom field (text,
+  number, date and select fields only; a user or group picker is refused when you save);
 - an optional list of link types to count (empty means all).
 
 If something looks wrong, open **Tracebound setup**, type the project key and click **Check**. Each
@@ -85,9 +86,16 @@ Resolving a suspect link (click the amber test in the matrix):
   text in its description. It needs *Create issues* and *Link issues*. A second click does not create
   a duplicate.
 - **Clear as not substantive** needs a reason of 10 to 500 characters and *Edit issues*. The
-  clearance applies to that exact change: if the text changes again, the flag comes back.
+  clearance applies to that exact change: if the text changes again, the flag comes back. The reason
+  is stored as written, so do not put names, email addresses or other personal details in it.
 
-Both are recorded in the project's **Audit log**. Each record carries the SHA-256 hash of its content
+Both are recorded in the project's **Audit log**. A record says what was done and when, not who:
+Tracebound stores no account IDs, and no names or email addresses from people's Jira accounts. A
+clearance record keeps the before and after text of the changed field with @mentions and account IDs
+replaced by "[mention]". Records made before the 4 December 2026 update keep, inside the stored
+record, the Atlassian account ID of the person who did the action (it is part of the tamper-evident
+hash and cannot be removed without breaking verification); it is no longer shown or returned, and it
+is deleted with the app's storage on uninstall. Each record carries the SHA-256 hash of its content
 and of the record before it, and **Verify chain** checks the whole chain. This makes later edits to
 stored records evident; it cannot stop someone with direct access to the app's storage from rewriting
 the whole chain.
@@ -122,9 +130,11 @@ project**, not a project with real work, because it creates 30 issues in the pro
 The sample data is fictional and is not guidance of any kind.
 
 **Removing sample data:** click **Remove sample data** on the green banner of the Traceability page,
-or use **Tracebound setup**. It needs *Delete issues*. It deletes every sample issue and the
-clearances tied to them. Audit records and the sample baseline are kept, so the audit chain stays
-verifiable.
+or use **Tracebound setup**, then confirm with **Delete sample issues** (Cancel deletes nothing). It
+needs *Delete issues*. It deletes the sample issues the run created (re-verification tasks created
+on sample tests are kept) and the clearances tied to them. Audit records
+and the sample baseline are kept, so the audit chain stays verifiable; the Baselines, Audit log and
+Settings tabs stay available on Traceability when no trace issues are left.
 
 ## 7. Uninstall
 
@@ -132,6 +142,7 @@ Jira settings (cog) > Apps > **Manage apps** > Tracebound > **Uninstall**.
 
 - Jira issues are not touched by uninstalling: sample issues and re-verification tasks stay until you
   delete them. Remove sample data first if you loaded it.
-- Tracebound's Forge storage (settings, clearances, audit log and baselines) is deleted by Atlassian
-  under the Forge data retention rules. Export anything you want to keep first: a baseline's **View**
+- Tracebound's Forge storage (settings, clearances, audit log and baselines, including any account
+  IDs kept in records made before the 4 December 2026 update) is deleted by Atlassian under the Forge
+  data retention rules. Export anything you want to keep first: a baseline's **View**
   can be printed from the browser.

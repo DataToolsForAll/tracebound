@@ -2,11 +2,11 @@
 // upstream flag, for a control to be reviewed). Runs as the user. Shared by the resolver and
 // the Rovo CREATE action.
 import { findTraceEntry, textToAdf } from '../engine/index.js';
-import { AppError, CODES, expectOk, jiraErrorText } from './errors.js';
+import { AppError, CODES, expectOk } from './errors.js';
 import { appendAudit } from './audit.js';
 import { requirePermissions } from './permissions.js';
 import { loadTraceAround } from './traceService.js';
-import { pickIssueType, resolveLinkType, createLink } from './jiraOps.js';
+import { pickIssueType, resolveLinkType, createLink, blockingFields } from './jiraOps.js';
 import { jqlQuote, isoDate, p, withQuery } from './util.js';
 import { K } from './keys.js';
 import { searchAll } from './loader.js';
@@ -55,7 +55,9 @@ export async function openRecordedTask(jira, store, projectKey, downKey, upKey) 
 
 /**
  * @param {{jira:object, store:object, now:()=>Date}} deps  jira is asUser
- * @param {{projectKey:string, downKey:string, upKey:string, note?:string, actor:string|null}} args
+ * @param {{projectKey:string, downKey:string, upKey:string, note?:string}} args
+ *   The note goes into the Jira task only (not app storage). The test's assignee is copied to the
+ *   task in Jira; no account id is written to app storage or the audit record.
  */
 export async function createReverifyTask(deps, args) {
   const { jira, store } = deps;
@@ -106,8 +108,14 @@ export async function createReverifyTask(deps, args) {
     res = await jira.post('/rest/api/3/issue', { fields });
   }
   if (!res.ok && res.status === 400) {
-    throw new AppError(CODES.JIRA_ERROR, `Jira refused to create the task: ${jiraErrorText(res.json)}`,
-      { hint: 'A required field in this project may block creation. Create the task by hand, or make the field optional.', details: res.json });
+    // Status and field ids only: Jira's own message text is not passed through to the caller.
+    const names = blockingFields(res.json);
+    throw new AppError(CODES.JIRA_ERROR, 'Jira returned 400 and refused to create the task.',
+      {
+        status: 400,
+        hint: `${names.length ? `Jira named these fields: ${names.join(', ')}. ` : ''}A required field in this project may block creation. Create the task by hand, or make the field optional.`,
+        details: { status: 400, fields: names },
+      });
   }
   const created = expectOk(res, { endpoint: 'POST /rest/api/3/issue', permission: 'Create issues', as: jira.mode, projectKey });
   const taskKey = created.key;
@@ -120,7 +128,6 @@ export async function createReverifyTask(deps, args) {
   await createLink(jira, linkType.name, taskKey, downKey, projectKey);
   const rec = await appendAudit(store, projectKey, {
     type: 'REVERIFY_TASK_CREATED',
-    actor: args.actor ?? null,
     subject: { downKey, upKey, taskKey },
     data: { kind, fingerprint: entry.fingerprint ?? null },
   }, deps.now().toISOString());

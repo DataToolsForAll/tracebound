@@ -28,7 +28,7 @@ function chain(n) {
   let head = null;
   for (let i = 0; i < n; i++) {
     const r = makeAuditRecord(head, {
-      projectKey: 'PUMP', type: AUDIT_TYPES[i % AUDIT_TYPES.length], actor: 'user-1',
+      projectKey: 'PUMP', type: AUDIT_TYPES[i % AUDIT_TYPES.length],
       subject: { downKey: `PUMP-${i}` }, data: { note: `record ${i + 1}` },
     }, `2026-12-01T09:0${i}:00.000Z`);
     recs.push(r);
@@ -91,7 +91,7 @@ const t0 = Date.parse('2026-12-01T09:00:00Z');
 const S = simulateSeedSnapshot(SAMPLE_PLAN, { t0Ms: t0 });
 const meta = (extra = {}) => ({
   projectKey: 'PUMP', name: 'Release 2.0 (sample)', release: null, createdAtIso: '2026-12-01T10:00:00.000Z',
-  createdBy: 'user-1', textHashes: { 'PUMP-7': 'abc' }, sample: true, ...extra,
+  textHashes: { 'PUMP-7': 'abc' }, sample: true, ...extra,
 });
 
 test('H7 buildBaseline is stable and sensitive; chunks round-trip', () => {
@@ -147,4 +147,43 @@ test('itemTextHash ignores formatting but not wording', () => {
   assert.equal(a, itemTextHash('Bolus  limit', textToAdf(['Max *25* units'])));
   assert.notEqual(a, itemTextHash('Bolus limit', textToAdf(['Max 20 units'])));
   assert.match(a, /^[0-9a-f]{64}$/);
+});
+
+// No personal data: records and baselines carry no account id. Records and baselines written by
+// older builds (developer test installs only) still carry actor / createdBy and must still verify.
+test('audit records have no actor field; an actor passed in is ignored', () => {
+  const r = makeAuditRecord(null, { projectKey: 'PUMP', type: 'CONFIG_SAVED', actor: '712020:someone', subject: {}, data: {} }, '2026-12-04T09:00:00.000Z');
+  assert.equal('actor' in r, false);
+  assert.equal(JSON.stringify(r).includes('712020:someone'), false);
+  assert.equal(verifyChain([r]).ok, true);
+});
+
+test('a chain whose older records carry an actor still verifies, with new records after them', () => {
+  const legacy = (seq, prevHash) => {
+    const rec = {
+      v: 1, seq, projectKey: 'PUMP', type: 'LINK_CLEARED', at: `2026-11-30T09:0${seq}:00.000Z`, actor: 'legacy-account',
+      subject: { downKey: 'PUMP-2', upKey: 'PUMP-1' }, data: { reason: `old reason ${seq}` }, prevHash,
+    };
+    return { ...rec, hash: sha256Hex(canonicalJson(rec)) };
+  };
+  const l1 = legacy(1, GENESIS_HASH);
+  const l2 = legacy(2, l1.hash);
+  const n3 = makeAuditRecord({ seq: l2.seq, hash: l2.hash }, { projectKey: 'PUMP', type: 'BASELINE_FROZEN', subject: {}, data: {} }, '2026-12-04T09:00:00.000Z');
+  assert.equal('actor' in n3, false);
+  assert.deepEqual(verifyChain([l1, l2, n3]), { ok: true, count: 3, firstBadSeq: null, problem: null });
+  // The legacy actor is inside the hash: removing or changing it is still detected.
+  const stripped = { ...l2 };
+  delete stripped.actor;
+  assert.deepEqual(verifyChain([l1, stripped, n3]), { ok: false, count: 3, firstBadSeq: 2, problem: 'HASH_MISMATCH' });
+});
+
+test('baselines carry no createdBy; older baselines with createdBy still verify', () => {
+  const tr = computeTrace(S, DEFAULT_CONFIG, []);
+  const b = buildBaseline(tr, meta({ createdBy: '712020:someone', actor: '712020:someone' }));
+  assert.equal('createdBy' in b.payload, false);
+  assert.equal(b.json.includes('712020:someone'), false);
+  assert.equal(b.hash, buildBaseline(tr, meta()).hash);
+  const old = canonicalJson({ ...b.payload, createdBy: 'legacy-account' });
+  assert.equal(verifyBaselineJson(old, sha256Hex(old)).ok, true);
+  assert.equal(verifyBaselineJson(old.replace('legacy-account', 'someone-else'), sha256Hex(old)).ok, false);
 });

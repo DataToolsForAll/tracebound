@@ -38,6 +38,25 @@ export function checkIssueKey(v, name = 'issueKey') {
   return s;
 }
 
+// Jira caps version names at 255 characters, so a longer release filter cannot match anything.
+export const MAX_RELEASE_LENGTH = 255;
+
+/** A release (fixVersion) filter: null when empty, else the string, at most 255 characters. */
+export function checkRelease(v, name = 'release') {
+  if (v === undefined || v === null || v === '') return null;
+  const s = String(v);
+  if (s.length > MAX_RELEASE_LENGTH) {
+    throw new AppError(CODES.VALIDATION, `${name} is ${s.length} characters long; at most ${MAX_RELEASE_LENGTH} are allowed.`,
+      { hint: 'Use a fixVersion name as shown in the project.' });
+  }
+  return s;
+}
+
+/** True when a value is a well-formed Jira issue key (no upper-casing). */
+export function isIssueKey(v) {
+  return typeof v === 'string' && ISSUE_KEY_RE.test(v);
+}
+
 export function projectOf(issueKey) {
   return String(issueKey).replace(/-\d+$/, '');
 }

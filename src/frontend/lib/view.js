@@ -43,6 +43,42 @@ export function projectViewState(s) {
 }
 
 /**
+ * Which parts of the project page are shown in a state.
+ * The tabs are shown whenever the view is readable and no sample run is active, also when no issue
+ * has a role: baselines, the audit log and settings can exist without trace issues (for example
+ * after "Remove sample data", or after clearances or baselines made on the default labels), so they
+ * must stay reachable. The empty or setup state then fills the first tab only.
+ * @param {string} state  a VIEW value
+ * @returns {{seedPanel:boolean, readiness:boolean, tabs:boolean, firstTab:'MATRIX'|'NOT_CONFIGURED'|'NO_TRACE_ISSUES'|null}}
+ */
+export function projectSections(state) {
+  if (state === VIEW.SEEDING) return { seedPanel: true, readiness: false, tabs: false, firstTab: null };
+  if (state === VIEW.NOT_CONFIGURED || state === VIEW.NO_TRACE_ISSUES) {
+    return { seedPanel: false, readiness: false, tabs: true, firstTab: state };
+  }
+  if (state === VIEW.READY) return { seedPanel: false, readiness: true, tabs: true, firstTab: 'MATRIX' };
+  return { seedPanel: false, readiness: false, tabs: false, firstTab: null };
+}
+
+/**
+ * Text of the confirmation shown before "Remove sample data" (also before retrying a failed
+ * removal). It names what is deleted and what is kept, matching removeSeed in the backend.
+ * @param {{projectKey?:string|null, run?:object|null}} s
+ * @returns {{title:string, deletes:string, keeps:string, confirm:string, cancel:string}}
+ */
+export function removeSampleText(s) {
+  const project = s?.projectKey || 'this project';
+  const label = runLabelOf(s?.run);
+  return {
+    title: 'Delete the sample issues?',
+    deletes: `This permanently deletes the sample issues that Tracebound created in ${project} (at most 30${label ? `, labelled ${label}` : ''}) and the clearances recorded on them. Jira cannot undo this.`,
+    keeps: 'Kept: re-verification tasks and any other issue the sample run did not create (also sample issues that lost their label), baselines including the sample baseline, and the audit log.',
+    confirm: 'Delete sample issues',
+    cancel: 'Cancel',
+  };
+}
+
+/**
  * Progress of a sample-data run for the SeedPanel.
  * @returns {{value:number, label:string, phaseText:string, isIndeterminate:boolean}}
  */

@@ -1,8 +1,9 @@
 // Sample-data seeder. startSeed/startRemove run in a resolver (as the user: permission checks,
 // then enqueue). runSeed/removeSeed run in the queue consumer (as the app), resume from the
-// SeedRun record on every retry, and never repeat recorded work.
+// SeedRun record on every retry, and never repeat recorded work. No personal data: the run
+// record, the queue payload ({kind, runId, projectKey}) and the audit records carry no account id.
 import {
-  SAMPLE_PLAN, DEFAULT_CONFIG, planSeed, parseSeedRef,
+  SAMPLE_PLAN, DEFAULT_CONFIG, planSeed, parseSeedRef, tryParseJiraTime,
 } from '../engine/index.js';
 import { AppError, CODES, expectOk } from './errors.js';
 import { K, queryAll } from './keys.js';
@@ -14,10 +15,12 @@ import { searchAll } from './loader.js';
 import { freezeBaseline } from './baselines.js';
 import { loadProjectTrace } from './traceService.js';
 import { chunk, jqlQuote, p, withQuery, runId8 as toRunId8 } from './util.js';
+import { readSeedRun } from './legacy.js';
 
 export const SAMPLE_BASELINE_NAME = 'Release 2.0 (sample)';
 export const PASS_SETTLE_MS = 1100;
 export const MAX_RETRIES = 5;
+export const ADOPT_SKEW_MS = 5 * 60 * 1000;
 export const SEED_PERMISSIONS = ['BROWSE_PROJECTS', 'CREATE_ISSUES', 'LINK_ISSUES', 'TRANSITION_ISSUES', 'EDIT_ISSUES'];
 const ACTIVE = new Set(['queued', 'running', 'done', 'removing']);
 
@@ -25,12 +28,11 @@ export function runLabel(runId) {
   return `tb-run-${toRunId8(runId)}`;
 }
 
-function newRun({ runId, projectKey, requestedBy, nowIso, totalOps }) {
+function newRun({ runId, projectKey, nowIso, totalOps }) {
   return {
     schema: 1,
     runId,
     projectKey,
-    requestedBy: requestedBy ?? null,
     kind: 'seed',
     status: 'queued',
     phase: 'create',
@@ -99,7 +101,7 @@ export async function reconcileRun(deps, run) {
   }
   const reason = staleReason(run, deps.now().getTime(), stats);
   if (!reason) return run;
-  const fresh = (await deps.store.get(K.seedRun(run.runId))) ?? run;
+  const fresh = (await readSeedRun(deps.store, run.runId)) ?? run;
   if (!UNFINISHED.has(fresh.status) || (fresh.updatedAt !== run.updatedAt && !staleReason(fresh, deps.now().getTime(), stats))) return fresh;
   const removing = fresh.status === 'removing';
   const failed = {
@@ -145,7 +147,7 @@ async function pushOrFail(deps, run, body) {
  * seed run is resumed with the same runId (so its issues are adopted, not duplicated).
  * @param {{jira:object, store:object, queue:object, now:()=>Date, uuid:()=>string}} deps  jira is asUser
  */
-export async function startSeed(deps, { projectKey, actor }) {
+export async function startSeed(deps, { projectKey }) {
   const { store } = deps;
   await requirePermissions(deps.jira, projectKey, SEED_PERMISSIONS, 'load sample data');
   const nowIso = deps.now().toISOString();
@@ -154,11 +156,11 @@ export async function startSeed(deps, { projectKey, actor }) {
     throw new AppError(CODES.CONFIG_INVALID, 'Sample data uses role labels, but this project is set to issue-type roles.',
       { hint: 'Switch Settings > Role mode to labels, load the sample, then switch back.' });
   }
-  if (!cfg.configured) await saveConfig(store, projectKey, DEFAULT_CONFIG, actor, nowIso);
+  if (!cfg.configured) await saveConfig(store, projectKey, DEFAULT_CONFIG, nowIso);
 
   const existing = await store.get(K.seedProj(projectKey));
   if (existing?.runId) {
-    const run = await reconcileRun(deps, await store.get(K.seedRun(existing.runId)));
+    const run = await reconcileRun(deps, await readSeedRun(store, existing.runId));
     if (run && ACTIVE.has(run.status)) return run;
     if (run && run.status === 'failed' && run.error?.phase === 'remove') return run;
     if (run && run.status === 'failed') {
@@ -171,7 +173,7 @@ export async function startSeed(deps, { projectKey, actor }) {
   }
   const runId = deps.uuid();
   const plan = planSeed(SAMPLE_PLAN, DEFAULT_CONFIG, toRunId8(runId));
-  const run = newRun({ runId, projectKey, requestedBy: actor, nowIso, totalOps: plan.totalOps });
+  const run = newRun({ runId, projectKey, nowIso, totalOps: plan.totalOps });
   await store.set(K.seedRun(runId), run);
   if (existing?.runId) {
     await store.set(K.seedProj(projectKey), { runId });
@@ -180,7 +182,7 @@ export async function startSeed(deps, { projectKey, actor }) {
     if (!claim.ok) {
       // Another click won the race: return its run.
       const other = await store.get(K.seedProj(projectKey));
-      const otherRun = other?.runId ? await store.get(K.seedRun(other.runId)) : null;
+      const otherRun = other?.runId ? await readSeedRun(store, other.runId) : null;
       if (otherRun) return otherRun;
       await store.set(K.seedProj(projectKey), { runId });
     }
@@ -193,7 +195,7 @@ export async function startSeed(deps, { projectKey, actor }) {
 /** Resolver side of "Remove sample data". */
 export async function startRemove(deps, { projectKey, runId }) {
   const { store } = deps;
-  const stored = await store.get(K.seedRun(runId));
+  const stored = await readSeedRun(store, runId);
   if (!stored || stored.projectKey !== projectKey) throw new AppError(CODES.NOT_FOUND, 'That sample-data run was not found in this project.');
   const run = await reconcileRun(deps, stored);
   if (run.status === 'removed' || run.status === 'removing') return run;
@@ -274,7 +276,7 @@ export async function transitionToDone(jira, key, projectKey) {
  */
 export async function runSeed(deps, { runId, retryCount = 0 }) {
   const { store, jira } = deps;
-  const run = await store.get(K.seedRun(runId));
+  const run = await readSeedRun(store, runId);
   if (!run) return { status: 'missing' };
   if (run.status !== 'queued' && run.status !== 'running') return { status: run.status };
   const projectKey = run.projectKey;
@@ -297,7 +299,7 @@ export async function runSeed(deps, { runId, retryCount = 0 }) {
       run.status = 'running';
       if (!run.startedAudit) {
         await appendAudit(store, projectKey, {
-          type: 'SEED_STARTED', actor: run.requestedBy, subject: { runId }, data: { label, plannedOps: plan.totalOps },
+          type: 'SEED_STARTED', subject: { runId }, data: { label, plannedOps: plan.totalOps },
         }, deps.now().toISOString());
         run.startedAudit = true;
       }
@@ -307,12 +309,17 @@ export async function runSeed(deps, { runId, retryCount = 0 }) {
     if (run.phase === 'create') {
       const issueType = await pickIssueType(jira, projectKey);
       const planRefs = new Set(plan.creates.map((c) => c.ref));
-      // Adopt issues from a crashed attempt.
+      // Adopt issues from a crashed attempt. Only issues created after the run started can be
+      // adopted (with ADOPT_SKEW_MS for clock skew), so an older issue someone relabels and
+      // renames cannot be pulled into refToKey and later deleted by removeSeed.
       const found = await searchAll(jira, `project = ${jqlQuote(projectKey)} AND labels = ${jqlQuote(label)}`,
-        { fields: ['summary'], max: 200, projectKey });
+        { fields: ['summary', 'created'], max: 200, projectKey });
+      const startedMs = tryParseJiraTime(run.startedAt);
       for (const i of found.issues) {
         const ref = parseSeedRef(i.fields?.summary);
-        if (ref && planRefs.has(ref) && !run.refToKey[ref]) {
+        const createdMs = tryParseJiraTime(i.fields?.created);
+        const fresh = startedMs !== null && createdMs !== null && createdMs >= startedMs - ADOPT_SKEW_MS;
+        if (ref && planRefs.has(ref) && !run.refToKey[ref] && fresh) {
           run.refToKey[ref] = i.key;
           run.refToId[ref] = String(i.id);
         }
@@ -402,17 +409,20 @@ export async function runSeed(deps, { runId, retryCount = 0 }) {
 
     if (run.phase === 'baseline') {
       const ids = Object.values(run.refToId).slice(0, 50);
+      // This runs as the app, which may see issues the requester cannot: the sample baseline and
+      // its readiness cover only the issues this run created, never other trace issues.
+      const onlyIssueKeys = Object.values(run.refToKey);
       let actual = null;
       try {
         const { meta } = await freezeBaseline({ jira, store, now: deps.now }, {
-          projectKey, name: SAMPLE_BASELINE_NAME, release: null, actor: run.requestedBy, sample: true, reconcileIssueIds: ids,
+          projectKey, name: SAMPLE_BASELINE_NAME, release: null, sample: true, reconcileIssueIds: ids, onlyIssueKeys,
         });
         actual = meta.readinessPct;
       } catch (e) {
         if (isRetryable(e)) throw e;
         run.warnings.push(`The sample baseline was not frozen: ${e.message}`);
         try {
-          actual = (await loadProjectTrace({ jira, store, now: deps.now }, projectKey, { reconcileIssueIds: ids })).trace.readiness.pct;
+          actual = (await loadProjectTrace({ jira, store, now: deps.now }, projectKey, { reconcileIssueIds: ids, onlyIssueKeys })).trace.readiness.pct;
         } catch (e2) {
           if (isRetryable(e2)) throw e2;
           run.warnings.push(`Readiness could not be computed: ${e2.message}`);
@@ -430,7 +440,7 @@ export async function runSeed(deps, { runId, retryCount = 0 }) {
     run.progress = progressOf(run, plan);
     await save();
     await appendAudit(store, projectKey, {
-      type: 'SEED_FINISHED', actor: run.requestedBy, subject: { runId },
+      type: 'SEED_FINISHED', subject: { runId },
       data: { status: 'done', expectedPct: run.expected.readinessPct, actualPct: run.actual?.readinessPct ?? null, warnings: run.warnings.length },
     }, deps.now().toISOString());
     return { status: 'done' };
@@ -443,7 +453,7 @@ export async function runSeed(deps, { runId, retryCount = 0 }) {
     run.error = { code: e?.code ?? CODES.INTERNAL, message: e?.message ?? String(e), hint: e?.hint ?? null, phase: run.phase };
     await save().catch(() => {});
     await appendAudit(store, projectKey, {
-      type: 'SEED_FINISHED', actor: run.requestedBy, subject: { runId },
+      type: 'SEED_FINISHED', subject: { runId },
       data: { status: 'failed', code: run.error.code, phase: run.phase },
     }, deps.now().toISOString()).catch(() => {});
     return { status: 'failed' };
@@ -451,13 +461,16 @@ export async function runSeed(deps, { runId, retryCount = 0 }) {
 }
 
 /**
- * Queue consumer side of "Remove sample data": deletes every issue with the run label
- * (re-verification tasks on sample tests carry it too). Audit records and the sample baseline
- * are kept (append-only) and stay flagged as sample.
+ * Queue consumer side of "Remove sample data". Runs as the app, so it deletes only the issues
+ * this run created (run.refToKey), each only while it still carries the run label, and never
+ * with deleteSubtasks=true. An issue that lost the label, or has a subtask the run did not
+ * create, is left in place and reported in run.skipped and run.warnings. Issues other people
+ * created with the run label (re-verification tasks on sample tests) are left too. Audit records
+ * and the sample baseline are kept (append-only) and stay flagged as sample.
  */
 export async function removeSeed(deps, { runId, retryCount = 0 }) {
   const { store, jira } = deps;
-  const run = await store.get(K.seedRun(runId));
+  const run = await readSeedRun(store, runId);
   if (!run) return { status: 'missing' };
   if (run.status !== 'removing') return { status: run.status };
   const projectKey = run.projectKey;
@@ -466,23 +479,64 @@ export async function removeSeed(deps, { runId, retryCount = 0 }) {
     run.updatedAt = deps.now().toISOString();
     await store.set(K.seedRun(runId), run);
   };
-  try {
-    const found = await searchAll(jira, `project = ${jqlQuote(projectKey)} AND labels = ${jqlQuote(label)}`,
-      { fields: ['summary'], max: 500, projectKey });
-    const keys = [...new Set([...Object.values(run.refToKey ?? {}), ...found.issues.map((i) => i.key)])];
-    const removed = new Set(run.removedKeys ?? []);
-    for (const key of keys) {
-      if (removed.has(key)) continue;
-      const res = await jira.del(withQuery(p`/rest/api/3/issue/${key}`, { deleteSubtasks: 'true' }));
-      if (res.status === 401 || res.status === 403) {
-        throw new AppError(CODES.JIRA_PERMISSION, `Jira returned ${res.status} when the app deleted ${key}.`,
-          { status: res.status, hint: `Bulk-delete in Jira with JQL labels = ${label} (Filters > search, then Bulk change > Delete). The app's project role may lack Delete issues.` });
-      }
-      if (res.status !== 404) expectOk(res, { endpoint: `DELETE /rest/api/3/issue/${key}`, permission: 'Delete issues', as: jira.mode, projectKey });
-      removed.add(key);
-      run.removedKeys = [...removed];
-      if (removed.size % 5 === 0) await save();
+  const ours = new Set(Object.values(run.refToKey ?? {}));
+  const removed = new Set(run.removedKeys ?? []);
+  const skipped = new Map();
+  const skip = (key, reason) => {
+    if (!skipped.has(key)) skipped.set(key, reason);
+  };
+
+  /** Deletes one run issue (its run-created subtasks first); false when it was skipped. */
+  const removeOne = async (key, depth = 0) => {
+    if (removed.has(key)) return true;
+    if (skipped.has(key)) return false;
+    const g = await jira.get(withQuery(p`/rest/api/3/issue/${key}`, { fields: 'labels,subtasks' }));
+    if (g.status === 404) {
+      removed.add(key); // already gone
+      return true;
     }
+    const issue = expectOk(g, { endpoint: `GET /rest/api/3/issue/${key}`, permission: 'Browse projects', as: jira.mode, projectKey });
+    if (issue?.key && issue.key !== key) {
+      // Jira answers an old key with the moved issue under its new key (maybe in another project).
+      skip(key, `${key} was moved, so it was not deleted.`);
+      return false;
+    }
+    if (!(issue?.fields?.labels ?? []).includes(label)) {
+      skip(key, `${key} no longer carries the label ${label}, so it was not deleted.`);
+      return false;
+    }
+    const subs = (issue?.fields?.subtasks ?? []).map((x) => x?.key).filter((k) => k && !removed.has(k));
+    const foreign = subs.filter((k) => !ours.has(k));
+    if (foreign.length) {
+      // The subtask keys are not named: their issues may be hidden from whoever reads the run.
+      skip(key, `${key} has ${foreign.length} subtask(s) the sample run did not create, so it was not deleted.`);
+      return false;
+    }
+    if (depth === 0) {
+      for (const sub of subs) {
+        if (!(await removeOne(sub, 1))) {
+          skip(key, `${key} has a subtask that was not deleted (${sub}), so it was not deleted.`);
+          return false;
+        }
+      }
+    } else if (subs.length) {
+      skip(key, `${key} has nested subtasks, so it was not deleted.`);
+      return false;
+    }
+    const res = await jira.del(p`/rest/api/3/issue/${key}`);
+    if (res.status === 401 || res.status === 403) {
+      throw new AppError(CODES.JIRA_PERMISSION, `Jira returned ${res.status} when the app deleted ${key}.`,
+        { status: res.status, hint: `Bulk-delete in Jira with JQL labels = ${label} (Filters > search, then Bulk change > Delete). The app's project role may lack Delete issues.` });
+    }
+    if (res.status !== 404) expectOk(res, { endpoint: `DELETE /rest/api/3/issue/${key}`, permission: 'Delete issues', as: jira.mode, projectKey });
+    removed.add(key);
+    run.removedKeys = [...removed];
+    if (removed.size % 5 === 0) await save();
+    return true;
+  };
+
+  try {
+    for (const key of ours) await removeOne(key);
     const clr = await queryAll(store, K.clearancePrefix(projectKey));
     for (const r of clr) {
       if (removed.has(r.value?.downKey) || removed.has(r.value?.upKey)) await store.delete(r.key);
@@ -492,13 +546,26 @@ export async function removeSeed(deps, { runId, retryCount = 0 }) {
       const [down, up] = r.key.slice(K.reverifyPrefix(projectKey).length).split(':');
       if (removed.has(down) || removed.has(up) || removed.has(r.value?.taskKey)) await store.delete(r.key);
     }
+    // Other issues with the run label (for example re-verification tasks people created on sample
+    // tests) are not the run's to delete; only their number is reported.
+    const others = (await searchAll(jira, `project = ${jqlQuote(projectKey)} AND labels = ${jqlQuote(label)}`,
+      { fields: ['labels'], max: 500, projectKey })).issues.filter((i) => !removed.has(i.key) && !skipped.has(i.key));
+    if (others.length) {
+      const note = `${others.length} other issue(s) carry the label ${label} but were not created by the sample run, so they were left in place.`;
+      if (!run.warnings.includes(note)) run.warnings.push(note);
+    }
+    run.skipped = [...skipped.keys()];
+    for (const reason of skipped.values()) if (!run.warnings.includes(reason)) run.warnings.push(reason);
+    if (skipped.size) {
+      run.warnings.push(`${skipped.size} issue(s) were left in place. Review them in Jira with JQL labels = ${label}.`);
+    }
     run.status = 'removed';
     run.removedKeys = [...removed];
     await save();
     const pointer = await store.get(K.seedProj(projectKey));
     if (pointer?.runId === runId) await store.delete(K.seedProj(projectKey));
     await appendAudit(store, projectKey, {
-      type: 'SEED_REMOVED', actor: run.requestedBy, subject: { runId }, data: { deleted: removed.size, label },
+      type: 'SEED_REMOVED', subject: { runId }, data: { deleted: removed.size, skipped: skipped.size, label },
     }, deps.now().toISOString());
     return { status: 'removed' };
   } catch (e) {

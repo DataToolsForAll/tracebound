@@ -3,7 +3,7 @@
 // GET actions never write. Jira reads run as the user; storage as the app.
 import { impactOf } from '../engine/index.js';
 import { toErrorResult, AppError, CODES } from './errors.js';
-import { checkIssueKey, checkProjectKey, isoDate } from './util.js';
+import { checkIssueKey, checkProjectKey, checkRelease, isoDate } from './util.js';
 import { requirePermissions } from './permissions.js';
 import { loadProjectTrace, loadTraceAround } from './traceService.js';
 import { createReverifyTask } from './reverify.js';
@@ -15,17 +15,14 @@ const WORDING = 'Tracebound supports evidence for design-control traceability (I
  * Rovo context. The rovo:action reference (read 2026-11-25) shows the Jira context
  * (cloudId, moduleKey, jira:{projectKey, issueKey, ...}) nested inside the PAYLOAD as
  * payload.context, and says the accountId is read from the second argument (the Forge invocation
- * context, documented as {installContext, principal:{accountId}, ...}). Both places are read,
- * the documented one first; which shape Rovo really sends is site check S13.
+ * context, documented as {installContext, principal:{accountId}, ...}). Only the project key is
+ * read from either place. No personal data: the caller's account id is never read, so it cannot
+ * reach storage, a queue payload or a log line. Jira reads run as the user, so Jira itself checks
+ * who the caller is.
  */
 export function rovoContextOf(payload) {
   const c = payload?.context;
   return c && typeof c === 'object' ? c : {};
-}
-
-/** Account id of the caller: invocation principal, then context.accountId, then payload.context. */
-export function actorOf(payload, context) {
-  return context?.principal?.accountId ?? context?.accountId ?? rovoContextOf(payload).accountId ?? null;
 }
 
 function projectKeyOf(payload, context) {
@@ -90,7 +87,7 @@ export function makeActions(deps) {
 
   return {
     getReadiness: run(async (payload, context) => {
-      const release = payload.release ? String(payload.release) : null;
+      const release = checkRelease(payload.release);
       const { projectKey, trace, info, cfg } = await projectTrace(payload, context, { release });
       const pct = trace.readiness.pct;
       return {
@@ -120,7 +117,7 @@ export function makeActions(deps) {
     }),
 
     getTraceGaps: run(async (payload, context) => {
-      const release = payload.release ? String(payload.release) : null;
+      const release = checkRelease(payload.release);
       const { projectKey, trace } = await projectTrace(payload, context, { release });
       const pick = (state) => trace.items.filter((i) => i.state === state).map((i) => ({ key: i.key, role: i.role, summary: i.summary }));
       const data = {
@@ -143,6 +140,7 @@ export function makeActions(deps) {
     getChangeImpact: run(async (payload) => {
       const issueKey = checkIssueKey(payload.issueKey);
       const projectKey = issueKey.replace(/-\d+$/, '');
+      await requirePermissions(deps.jiraUser, projectKey, ['BROWSE_PROJECTS'], 'read change impact');
       const r = await loadTraceAround(userDeps, projectKey, issueKey);
       const impact = impactOf(r.trace, r.graph, issueKey);
       if (!impact) {
@@ -168,12 +166,12 @@ export function makeActions(deps) {
       };
     }),
 
-    createReverification: run(async (payload, context) => {
+    createReverification: run(async (payload) => {
       const testKey = checkIssueKey(payload.testKey, 'testKey');
       const itemKey = checkIssueKey(payload.itemKey, 'itemKey');
       const projectKey = itemKey.replace(/-\d+$/, '');
       if (testKey.replace(/-\d+$/, '') !== projectKey) throw new AppError(CODES.VALIDATION, 'Both issues must be in the same project.');
-      const r = await createReverifyTask(userDeps, { projectKey, downKey: testKey, upKey: itemKey, note: payload.note, actor: actorOf(payload, context) });
+      const r = await createReverifyTask(userDeps, { projectKey, downKey: testKey, upKey: itemKey, note: payload.note });
       return {
         summary: r.created
           ? `Created ${r.taskKey} to re-verify ${testKey} against ${itemKey}, linked to ${testKey} and recorded in the audit log.`

@@ -5,14 +5,20 @@ Tracebound requests three scopes and nothing else. It makes no calls outside you
 
 | Scope | Why |
 |---|---|
-| `read:jira-work` | Read issues (search/jql), change history (changelog/bulkfetch and the per-issue changelog), statuses, issue link types, transitions, create metadata, your project permissions (mypermissions) and projects. |
+| `read:jira-work` | Read issues (search/jql), change history (changelog/bulkfetch and the per-issue changelog), statuses, issue link types, transitions, create metadata, the field list (to refuse people fields as substantive fields), your project permissions (mypermissions) and projects. |
 | `write:jira-work` | Sample data only creates issues (bulk), links and transitions and later deletes them; a re-verification task is created on request. |
 | `storage:app` | Forge key-value storage for project settings, sample-data runs, clearances, the hash-chained audit log and baselines. |
 
 Deliberately not requested:
 
-- `read:jira-user`: Tracebound never calls `/myself`; your account id comes from the invocation context.
-  User names are rendered by the UI Kit `User` component (to be confirmed on a site, see site check S10).
+- `read:jira-user`: Tracebound never calls `/myself` and never reads your account id; it stores no
+  account IDs, and no names or email addresses from people's Jira accounts (@mentions in stored field
+  text are replaced, and people fields cannot be substantive fields). Records made before the
+  4 December 2026 update keep, inside the stored record, the Atlassian account ID of the person who
+  did the action (it is part of the tamper-evident hash and cannot be removed without breaking
+  verification); it is no longer shown or returned, and it is deleted with the app's storage on
+  uninstall. The name of the person who edited a field (read live from Jira's change history) is
+  rendered by the UI Kit `User` component (to be confirmed on a site, see site check S10).
 - `manage:jira-configuration`: no custom link types, no status search (it uses `GET /rest/api/3/status`).
 - `manage:jira-project`: no projects, versions or issue types are created.
 - Any egress: none.

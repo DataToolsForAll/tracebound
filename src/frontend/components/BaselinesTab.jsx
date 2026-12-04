@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Stack, Inline, Heading, Text, Textfield, Select, Label, LoadingButton, Button, DynamicTable, Lozenge,
-  Tooltip, User, Code, SectionMessage, Modal, ModalHeader, ModalTitle, ModalBody, ModalFooter, ModalTransition,
+  Tooltip, Code, SectionMessage, Modal, ModalHeader, ModalTitle, ModalBody, ModalFooter, ModalTransition,
 } from '@forge/react';
 import { call } from '../api.js';
 import { checkBaselineName, BASELINE_NAME_MAX } from '../lib/forms.js';
@@ -57,6 +57,7 @@ const BaselineView = ({ id, onClose, locale }) => {
         <ErrorBanner error={error} onRetry={load} />
         {p ? (
           <Stack space="space.200">
+            {data.hiddenCount ? <SectionMessage appearance="information" title="Some issues are hidden"><Text>{data.hiddenCount} issue(s) in this baseline are not shown because you cannot see them in Jira now.</Text></SectionMessage> : null}
             <Text>Project {p.projectKey}{p.release ? `, release ${p.release}` : ''}. Readiness {pctText(p.readiness?.pct)} ({p.readiness?.ready}/{p.readiness?.total}).{p.sample ? ' Fictional sample data. Not clinical guidance.' : ''}</Text>
             <DynamicTable
               caption="Frozen trace matrix"
@@ -141,7 +142,6 @@ export const BaselinesTab = ({ releases, locale, onFrozen }) => {
     cells: [
       { key: 'name', content: <Inline space="space.075" alignBlock="center"><Text>{b.name}</Text>{b.sample ? <Lozenge>sample</Lozenge> : null}{b.release ? <Lozenge appearance="new">{b.release}</Lozenge> : null}</Inline> },
       { key: 'created', content: <Text size="small">{formatDateTime(b.createdAt, { locale })}</Text> },
-      { key: 'by', content: b.createdBy ? <User accountId={b.createdBy} /> : <Text size="small">The app</Text> },
       { key: 'ready', content: <Text>{pctText(b.readinessPct)}</Text> },
       { key: 'hash', content: <Tooltip content={b.hash}><Text size="small">{shortHash(b.hash)}</Text></Tooltip> },
       {
@@ -177,7 +177,7 @@ export const BaselinesTab = ({ releases, locale, onFrozen }) => {
       {items !== null ? (
         <DynamicTable
           caption="Baselines"
-          head={{ cells: [{ key: 'name', content: 'Name' }, { key: 'created', content: 'Created' }, { key: 'by', content: 'By' }, { key: 'ready', content: 'Readiness' }, { key: 'hash', content: 'Hash' }, { key: 'actions', content: '' }] }}
+          head={{ cells: [{ key: 'name', content: 'Name' }, { key: 'created', content: 'Created' }, { key: 'ready', content: 'Readiness' }, { key: 'hash', content: 'Hash' }, { key: 'actions', content: '' }] }}
           rows={rows}
           rowsPerPage={25}
           emptyView="No baselines yet. Type a name above and click Freeze baseline."

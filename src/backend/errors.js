@@ -82,8 +82,10 @@ export function expectOk(res, ctx) {
     throw new AppError(CODES.JIRA_ERROR, `Jira returned ${res.status || 'no response'} for ${ctx.endpoint}.${suffix}`,
       { hint: 'This is usually temporary. Try again in a minute.', status: res.status });
   }
+  // The raw response body is not passed through; only the field ids Jira named.
+  const fields = res.json && typeof res.json.errors === 'object' && res.json.errors ? Object.keys(res.json.errors) : [];
   throw new AppError(CODES.JIRA_ERROR, `Jira returned ${res.status} for ${ctx.endpoint}.${suffix}`,
-    { status: res.status, details: res.json ?? null });
+    { status: res.status, details: { status: res.status, fields } });
 }
 
 /** The Forge platform error raised when the user has not yet granted the app access (asUser). */

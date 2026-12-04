@@ -135,7 +135,7 @@ test('A4 clearing the CTRL-2 upstream flag with the matching fingerprint: 92%, C
   const up = trace(S2).upstream.find((u) => u.ctrlKey === key('CTRL-2'));
   const clr = {
     kind: 'upstream', downKey: up.ctrlKey, upKey: up.reqKey, fingerprint: up.fingerprint,
-    reason: 'Firmware cap is configured separately', at: '2026-12-01T09:20:00.000Z', by: 'user-1', auditSeq: 1,
+    reason: 'Firmware cap is configured separately', at: '2026-12-01T09:20:00.000Z', auditSeq: 1,
   };
   const r = trace(S2, [clr]);
   assert.equal(r.readiness.pct, 92);
@@ -164,7 +164,7 @@ test('A6 link counts: 13 verification links, TEST-20 has none', () => {
 test('a link clearance on one suspect turns it CLEARED and counts as verified', () => {
   const r = trace(S1);
   const l = r.links.find((x) => x.state === 'SUSPECT');
-  const clr = { kind: 'link', downKey: l.testKey, upKey: l.itemKey, fingerprint: l.fingerprint, reason: 'Typo only, checked', at: 'x', by: 'u', auditSeq: 2 };
+  const clr = { kind: 'link', downKey: l.testKey, upKey: l.itemKey, fingerprint: l.fingerprint, reason: 'Typo only, checked', at: 'x', auditSeq: 2 };
   const r2 = trace(S1, [clr]);
   assert.equal(r2.links.find((x) => x.testKey === l.testKey).state, 'CLEARED');
   assert.equal(r2.kpis.suspectLinks, 2);

@@ -9,6 +9,8 @@ export const K = Object.freeze({
   health: (id) => `health:${id}`,
   seedProj: (p) => `seed:proj:${p}`,
   seedRun: (runId) => `seed:run:${runId}`,
+  seedRunPrefix: 'seed:run:',
+  legacyClean: (p) => `legacy:clean:${p}`,
   clearance: (p, kind, down, up) => `clr:${p}:${kind}:${down}:${up}`,
   clearancePrefix: (p) => `clr:${p}:`,
   reverify: (p, down, up) => `rv:${p}:${down}:${up}`,

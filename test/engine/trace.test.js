@@ -141,7 +141,7 @@ test('E12 requirement created after the test last passed: SUSPECT (CREATED_AFTER
   assert.equal(l.state, 'SUSPECT');
   assert.equal(l.change.reason, 'CREATED_AFTER');
   assert.deepEqual(l.change.fields, []);
-  const clr = { kind: 'link', downKey: 'P-2', upKey: 'P-1', fingerprint: l.fingerprint, reason: 'Test covers it', at: 'x', by: 'u', auditSeq: 1 };
+  const clr = { kind: 'link', downKey: 'P-2', upKey: 'P-1', fingerprint: l.fingerprint, reason: 'Test covers it', at: 'x', auditSeq: 1 };
   assert.equal(link(run(f, [clr])).state, 'CLEARED');
   // Created at exactly the pass ms is not "after".
   const g = fixture().issue('P-1', 'req', { created: P }).issue('P-2', 'test').link('P-2', 'P-1').status('P-2', '3', P);
@@ -151,7 +151,7 @@ test('E12 requirement created after the test last passed: SUSPECT (CREATED_AFTER
 test('E13 clearance with a stale fingerprint (edited again after clearing): SUSPECT', () => {
   const f = basePair().edit('P-1', 'description', T, T.replace('25', '20'), P + 10);
   const l = link(run(f));
-  const clr = { kind: 'link', downKey: 'P-2', upKey: 'P-1', fingerprint: l.fingerprint, reason: 'Not substantive', at: 'x', by: 'u', auditSeq: 1 };
+  const clr = { kind: 'link', downKey: 'P-2', upKey: 'P-1', fingerprint: l.fingerprint, reason: 'Not substantive', at: 'x', auditSeq: 1 };
   assert.equal(link(run(f, [clr])).state, 'CLEARED');
   f.edit('P-1', 'description', T.replace('25', '20'), T.replace('25', '18'), P + 1000);
   const l2 = link(run(f, [clr]));

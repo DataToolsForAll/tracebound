@@ -12,7 +12,7 @@ const parse = (s) => JSON.parse(s);
 // The second handler argument as Forge documents it (function-reference/arguments).
 const invocationCtx = (accountId) => ({ installContext: 'ari:cloud:jira::site/1', principal: { accountId } });
 
-test('Rovo actions: project key from payload.context.jira, actor from the invocation principal', async () => {
+test('Rovo actions: project key from payload.context.jira; the invocation principal is not recorded', async () => {
   const w = await seededWorld();
   w.demoEdit();
   const a = parse(await w.actions.getReadiness({ context: { jira: { projectKey: 'PUMP' } } }, invocationCtx('u-9')));
@@ -24,7 +24,8 @@ test('Rovo actions: project key from payload.context.jira, actor from the invoca
   const audit = await listAudit(w.store, 'PUMP', { limit: 25 });
   const rec = (audit.records ?? audit.items ?? audit).find((r) => r.type === 'REVERIFY_TASK_CREATED');
   assert.ok(rec, 'audit record written');
-  assert.equal(rec.actor, 'u-9');
+  assert.equal('actor' in rec, false);
+  assert.equal(JSON.stringify([...w.store.map.values()]).includes('u-9'), false, 'the caller account id is not stored');
 });
 
 test('re-verification guard: an open task for PUMP-70 is not taken for PUMP-7 (exact summary match)', async () => {

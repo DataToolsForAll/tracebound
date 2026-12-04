@@ -5,7 +5,7 @@ import ForgeReconciler, {
   SectionMessageAction, ModalTransition, Link, Box, useProductContext,
 } from '@forge/react';
 import { call } from './api.js';
-import { VIEW, projectViewState, seedBanner } from './lib/view.js';
+import { VIEW, projectViewState, projectSections, seedBanner } from './lib/view.js';
 import { releaseOptions, otherGaps, suspectRows } from './lib/matrix.js';
 import { issuePath } from './lib/format.js';
 import { useSeedRun } from './components/useSeedRun.js';
@@ -18,6 +18,7 @@ import { SettingsTab } from './components/SettingsTab.jsx';
 import { ImpactModal } from './components/ImpactModal.jsx';
 import { SeedPanel } from './components/SeedPanel.jsx';
 import { ErrorBanner } from './components/ErrorBanner.jsx';
+import { RemoveSampleModal } from './components/RemoveSampleModal.jsx';
 import { Loading, NotConfigured, NoTraceIssues, SAMPLE_NOTICE } from './components/EmptyStates.jsx';
 
 const DEFAULT_LABELS = { req: 'trace-req', risk: 'trace-risk', ctrl: 'trace-ctrl', test: 'trace-test' };
@@ -38,6 +39,8 @@ const App = () => {
   const [target, setTarget] = useState(null);
   const [busy, setBusy] = useState(null);
   const [actionError, setActionError] = useState(null);
+  // The run whose removal waits for confirmation in RemoveSampleModal (null: no dialog).
+  const [confirmRemove, setConfirmRemove] = useState(null);
   // Polls seed.status while sample data loads or is removed; reloads the view when it finishes.
   const seed = useSeedRun((run) => call('seed.status', { runId: run.runId }), () => load());
 
@@ -76,6 +79,12 @@ const App = () => {
     else setActionError(r.error);
   };
 
+  const confirmRemoveSeed = async () => {
+    const runId = confirmRemove?.runId;
+    setConfirmRemove(null);
+    if (runId) await removeSeed(runId);
+  };
+
   const useDefaults = async () => {
     setBusy('defaults');
     setActionError(null);
@@ -109,17 +118,56 @@ const App = () => {
   const gaps = otherGaps(trace);
   const suspectCount = suspectRows(trace).filter((r) => r.state !== 'CLEARED').length;
 
-  let body;
-  if (state === VIEW.SEEDING) {
+  // With no trace issues the tabs stay: baselines, the audit log and settings can exist without
+  // them (for example after Remove sample data). The empty or setup state fills the first tab.
+  const sections = projectSections(state);
+  let firstTab = null;
+  if (sections.firstTab === VIEW.NOT_CONFIGURED) {
+    firstTab = <NotConfigured labels={labels} busy={busy} onSeed={startSeed} onUseDefaults={useDefaults} />;
+  } else if (sections.firstTab === VIEW.NO_TRACE_ISSUES) {
+    firstTab = <NoTraceIssues labels={labels} busy={busy} onSeed={startSeed} onRefresh={load} />;
+  } else if (sections.firstTab === 'MATRIX') {
+    firstTab = (
+      <Stack space="space.200">
+        <Inline space="space.300" alignBlock="end" shouldWrap>
+          <Stack space="space.050">
+            <Label labelFor="tb-release">Release (fixVersion)</Label>
+            <Select
+              inputId="tb-release"
+              options={releaseOptions(view.releases)}
+              value={releaseOptions(view.releases).find((o) => o.value === release)}
+              onChange={(o) => setRelease(o?.value ?? '')}
+            />
+          </Stack>
+          <Inline space="space.050" alignBlock="center">
+            <Toggle id="tb-only-gaps" isChecked={onlyGaps} onChange={() => setOnlyGaps((v) => !v)} />
+            <Label labelFor="tb-only-gaps">Only gaps</Label>
+          </Inline>
+        </Inline>
+        <MatrixTable trace={trace} onlyGaps={onlyGaps} onOpen={setTarget} />
+        {gaps.unmitigatedRisks.length ? (
+          <Stack space="space.050">
+            <Text weight="semibold">Unmitigated risks (no risk control linked)</Text>
+            <KeyList keys={gaps.unmitigatedRisks.map((r) => r.key)} />
+          </Stack>
+        ) : null}
+        {gaps.orphanTests.length ? (
+          <Stack space="space.050">
+            <Text weight="semibold">Orphan tests (verify nothing)</Text>
+            <KeyList keys={gaps.orphanTests} />
+          </Stack>
+        ) : null}
+      </Stack>
+    );
+  }
+
+  let body = null;
+  if (sections.seedPanel) {
     body = <SeedPanel run={run} timedOut={seed.timedOut} pollError={seed.pollError} onResume={seed.resume} />;
-  } else if (state === VIEW.NOT_CONFIGURED) {
-    body = <NotConfigured labels={labels} busy={busy} onSeed={startSeed} onUseDefaults={useDefaults} />;
-  } else if (state === VIEW.NO_TRACE_ISSUES) {
-    body = <NoTraceIssues labels={labels} busy={busy} onSeed={startSeed} onRefresh={load} />;
-  } else {
+  } else if (sections.tabs) {
     body = (
       <Stack space="space.200">
-        <ReadinessStrip trace={trace} release={view.trace.release} computedAt={view.info.computedAt} onRefresh={load} refreshing={refreshing} locale={locale} />
+        {sections.readiness ? <ReadinessStrip trace={trace} release={view.trace.release} computedAt={view.info.computedAt} onRefresh={load} refreshing={refreshing} locale={locale} /> : null}
         <Tabs id="tb-project-tabs" selected={tab} onChange={(i) => setTab(i)} shouldUnmountTabPanelOnChange>
           <TabList>
             <Tab>Matrix</Tab>
@@ -129,36 +177,7 @@ const App = () => {
             <Tab>Settings</Tab>
           </TabList>
           <TabPanel>
-            <Stack space="space.200">
-              <Inline space="space.300" alignBlock="end" shouldWrap>
-                <Stack space="space.050">
-                  <Label labelFor="tb-release">Release (fixVersion)</Label>
-                  <Select
-                    inputId="tb-release"
-                    options={releaseOptions(view.releases)}
-                    value={releaseOptions(view.releases).find((o) => o.value === release)}
-                    onChange={(o) => setRelease(o?.value ?? '')}
-                  />
-                </Stack>
-                <Inline space="space.050" alignBlock="center">
-                  <Toggle id="tb-only-gaps" isChecked={onlyGaps} onChange={() => setOnlyGaps((v) => !v)} />
-                  <Label labelFor="tb-only-gaps">Only gaps</Label>
-                </Inline>
-              </Inline>
-              <MatrixTable trace={trace} onlyGaps={onlyGaps} onOpen={setTarget} />
-              {gaps.unmitigatedRisks.length ? (
-                <Stack space="space.050">
-                  <Text weight="semibold">Unmitigated risks (no risk control linked)</Text>
-                  <KeyList keys={gaps.unmitigatedRisks.map((r) => r.key)} />
-                </Stack>
-              ) : null}
-              {gaps.orphanTests.length ? (
-                <Stack space="space.050">
-                  <Text weight="semibold">Orphan tests (verify nothing)</Text>
-                  <KeyList keys={gaps.orphanTests} />
-                </Stack>
-              ) : null}
-            </Stack>
+            {firstTab}
           </TabPanel>
           <TabPanel>
             {tab === 1 ? <SuspectsTab trace={trace} onOpen={setTarget} locale={locale} /> : <Box />}
@@ -187,8 +206,8 @@ const App = () => {
           appearance={banner.appearance}
           title={banner.title}
           actions={banner.kind === 'SEED_DONE'
-            ? [<SectionMessageAction key="remove" onClick={() => removeSeed(run.runId)}>{busy === 'remove' ? 'Removing...' : 'Remove sample data'}</SectionMessageAction>]
-            : [<SectionMessageAction key="retry" onClick={banner.kind === 'REMOVE_FAILED' ? () => removeSeed(run.runId) : startSeed}>Retry</SectionMessageAction>]}
+            ? [<SectionMessageAction key="remove" onClick={() => setConfirmRemove(run)}>{busy === 'remove' ? 'Removing...' : 'Remove sample data'}</SectionMessageAction>]
+            : [<SectionMessageAction key="retry" onClick={banner.kind === 'REMOVE_FAILED' ? () => setConfirmRemove(run) : startSeed}>Retry</SectionMessageAction>]}
         >
           <Stack space="space.050">
             <Text>{banner.body}</Text>
@@ -224,6 +243,9 @@ const App = () => {
       {body}
       <ModalTransition>
         {target ? <ImpactModal target={target} locale={locale} onClose={() => setTarget(null)} onChanged={load} /> : null}
+      </ModalTransition>
+      <ModalTransition>
+        {confirmRemove ? <RemoveSampleModal projectKey={view.projectKey} run={confirmRemove} onConfirm={confirmRemoveSeed} onCancel={() => setConfirmRemove(null)} /> : null}
       </ModalTransition>
     </Stack>
   );

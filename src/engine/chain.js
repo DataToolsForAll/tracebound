@@ -1,5 +1,9 @@
 // Hash-chained audit records. Tamper-evident (not tamper-proof): editing, deleting or
 // reordering a stored record breaks verification.
+//
+// No personal data: a record says what was done and when, never who. There is no actor field.
+// The hash covers every field a stored record has (all but "hash"), so records written by older
+// builds that still carry an "actor" field verify unchanged next to new records without it.
 import { canonicalJson } from './canonical.js';
 import { sha256Hex, GENESIS_HASH } from './hash.js';
 
@@ -16,7 +20,7 @@ function hashOf(record) {
 
 /**
  * @param {{seq:number, hash:string}|null} head
- * @param {{projectKey:string, type:string, actor:string|null, subject:object, data:object}} body
+ * @param {{projectKey:string, type:string, subject:object, data:object}} body  any other field (an actor) is ignored
  * @param {string} atIso
  */
 export function makeAuditRecord(head, body, atIso) {
@@ -27,7 +31,6 @@ export function makeAuditRecord(head, body, atIso) {
     projectKey: body.projectKey,
     type: body.type,
     at: atIso,
-    actor: body.actor ?? null,
     subject: body.subject ?? {},
     data: body.data ?? {},
     prevHash: head?.hash ?? GENESIS_HASH,

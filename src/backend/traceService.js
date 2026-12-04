@@ -8,13 +8,14 @@ import { listClearances } from './clearances.js';
  * Whole project.
  * @param {{jira:object, jiraApp?:object, store:object, now:()=>Date}} deps  jiraApp (optional) fills the shared status cache
  * @param {string} projectKey
- * @param {{release?:string|null, onlyGaps?:boolean, includeDescription?:boolean, reconcileIssueIds?:string[]}} [opts]
+ * @param {{release?:string|null, onlyGaps?:boolean, includeDescription?:boolean, reconcileIssueIds?:string[], onlyIssueKeys?:string[]}} [opts]
  */
 export async function loadProjectTrace(deps, projectKey, opts = {}) {
   const cfg = await getConfig(deps.store, projectKey);
   const nowMs = deps.now().getTime();
   const { snapshot, info } = await loadProjectSnapshot(deps.jira, projectKey, cfg.config, {
     store: deps.store, jiraApp: deps.jiraApp, nowMs, includeDescription: opts.includeDescription, reconcileIssueIds: opts.reconcileIssueIds,
+    onlyIssueKeys: opts.onlyIssueKeys,
   });
   const clearances = await listClearances(deps.store, projectKey);
   const trace = computeTrace(snapshot, cfg.config, clearances, { release: opts.release ?? null, onlyGaps: !!opts.onlyGaps });

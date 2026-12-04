@@ -86,7 +86,7 @@ test('a description item whose from/to/fromString/toString are all null is a cha
   const same = basePair().history('P-1', P + 5, [{ field: 'description', fieldId: 'description', from: '7', fromString: null, to: '7', toString: null }]);
   assert.equal(link(run(same)).state, 'VERIFIED');
   // A later all-null edit after clearing produces a new fingerprint (the clearance goes stale).
-  const clr = { kind: 'link', downKey: 'P-2', upKey: 'P-1', fingerprint: l.fingerprint, reason: 'Reviewed formatting', at: 'x', by: 'u', auditSeq: 1 };
+  const clr = { kind: 'link', downKey: 'P-2', upKey: 'P-1', fingerprint: l.fingerprint, reason: 'Reviewed formatting', at: 'x', auditSeq: 1 };
   assert.equal(link(run(f, [clr])).state, 'CLEARED');
   f.history('P-1', P + 9, [allNull]);
   assert.equal(link(run(f, [clr])).state, 'SUSPECT');

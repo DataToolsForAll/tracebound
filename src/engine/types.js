@@ -63,8 +63,7 @@ export const ENGINE_VERSION = '1.0.0';
  * @property {string} fingerprint
  * @property {string} reason
  * @property {string} at        ISO time
- * @property {string} by        accountId
- * @property {number} auditSeq
+ * @property {number} auditSeq  (no account id is stored; records from older builds may carry "by", which is ignored)
  */
 
 /** @typedef {{op:'eq'|'del'|'ins', text:string}} DiffOp */
@@ -76,7 +75,7 @@ export const ENGINE_VERSION = '1.0.0';
  * @property {string} after
  * @property {DiffOp[]} diff
  * @property {number} changedAt
- * @property {string|null} changedBy
+ * @property {string|null} changedBy  Jira changelog author, read live and returned, never stored by the app
  * @property {string[]} historyIds
  * @property {{rawTo:string|null, historyId:string}} [opaque]  only when Jira gave no text (fromString and toString null); enters the fingerprint
  */
